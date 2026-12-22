@@ -17,10 +17,10 @@ on:
       runner:
         description: macOS runner (Intel is diagnostics only)
         type: choice
-        default: macos-15
+        default: macos-26
         options:
-          - macos-15
           - macos-26
+          - macos-15
           - xcode-27
           - macos-26-intel
 
@@ -63,7 +63,7 @@ jobs:
   validate:
     needs: assemble
     if: needs.assemble.outputs.changed == 'true'
-    runs-on: ${{ inputs.runner || 'macos-15' }}
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 90
     env:
       RECORD: ${{ needs.assemble.outputs.record }}
@@ -80,7 +80,9 @@ jobs:
       - run: scripts/sync verify packet
       - run: scripts/validate
         env:
-          DEVELOPER_DIR: ${{ (!inputs.runner || inputs.runner == 'macos-15') && '/Applications/Xcode_26.3.app/Contents/Developer' || '' }}
+          # Keep the Xcode 26 pin only on the older image. macos-26 uses its
+          # native Xcode/asset runtime rather than that mismatched pair.
+          DEVELOPER_DIR: ${{ inputs.runner == 'macos-15' && '/Applications/Xcode_26.3.app/Contents/Developer' || '' }}
           EXPECTED_ARCH: ${{ inputs.runner == 'macos-26-intel' && 'x86_64' || 'arm64' }}
 
   promote:
