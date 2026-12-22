@@ -50,8 +50,12 @@ SHAs, tags, patch order, digests, time, checks and a run URL in `build.json`. Re
 convention. Configure a GitHub tag ruleset disallowing updates and deletion for stronger protection.
 
 If upstream changes workflow files, promotion stops before any privileged push. Review
-`git diff origin/dev upstream/dev -- .github/workflows`. The built-in token has no general
-workflow write scope. Do not grant a broad PAT. For an approved change, use a fork-only
+`git diff origin/dev upstream/dev -- .github/workflows`. On this fork the built-in token
+successfully created a tag and atomically updated disposable refs with leases, including
+non-fast-forward updates. GitHub rejected the workflow-file edit in the same test.
+[Permission probe](https://github.com/manfredlift/spaceman/actions/runs/51017505414)
+
+Do not grant a broad PAT. For an approved change, use a fork-only
 GitHub App with Contents and Workflows write in a protected environment, review and
 adjust the workflow-diff guard in `scripts/sync` for that exact change, and revalidate.
 Keep inherited workflows disabled before using an App token, whose pushes can trigger CI.
