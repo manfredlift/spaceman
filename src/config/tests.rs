@@ -920,3 +920,42 @@ fn shortcuts_never_bind_a_plain_or_shift_only_key() {
     }
     assert!(Config::parse("version = 1\n[shortcuts.bindings]\n\"alt+h\" = \"none\"").is_ok());
 }
+
+#[test]
+fn only_an_explicit_first_matching_management_rule_admits_a_borderless_dialog() {
+    let viewer = "com.citrix.receiver.icaviewer.mac";
+    let mut dialog = window(None);
+    dialog.resizable = false;
+    let parse = |rule: &str| {
+        Config::parse(&format!(
+            "version = 1\n[[rules]]\nbundle_id = '{viewer}'\n{rule}"
+        ))
+        .unwrap()
+    };
+    assert!(!Config::default().manages_borderless_dialog(viewer, &dialog));
+    for action in ["ignore", "pin"] {
+        assert!(!parse(&format!("action = '{action}'")).manages_borderless_dialog(viewer, &dialog));
+    }
+    for (action, management) in [("tile", Management::Tile), ("float", Management::Float)] {
+        let config = parse(&format!("action = '{action}'"));
+        assert!(config.manages_borderless_dialog(viewer, &dialog));
+        assert!(!config.manages_borderless_dialog("other.app", &dialog));
+        assert_eq!(config.patch(viewer, &dialog).management, Some(management));
+    }
+    let config = parse("action = 'route'\nworkspace = 'B'\nwindows = 'all'");
+    assert!(config.manages_borderless_dialog(viewer, &dialog));
+    assert!(config.routes_every_window(viewer, &dialog));
+    assert!(
+        config
+            .patch(viewer, &dialog)
+            .over(DispositionPatch::traits(false, false))
+            .floats()
+    );
+    let config = parse(&format!(
+        "action = 'ignore'\n[[rules]]\nbundle_id = '{viewer}'\naction = 'tile'"
+    ));
+    assert!(!config.manages_borderless_dialog(viewer, &dialog));
+    let title_only =
+        Config::parse("version = 1\n[[rules]]\ntitle = 'Panel'\naction = 'tile'").unwrap();
+    assert!(!title_only.manages_borderless_dialog(viewer, &window(Some("Panel"))));
+}

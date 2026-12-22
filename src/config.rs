@@ -576,6 +576,24 @@ impl Config {
         })
     }
 
+    /// A built-in default or a title match across unrelated apps must never
+    /// opt a transient dialog into window management (#1010).
+    pub(crate) fn manages_borderless_dialog(
+        &self,
+        bundle_id: &str,
+        window: &ObservedWindow,
+    ) -> bool {
+        self.matching_rule(bundle_id, window).is_some_and(|rule| {
+            rule.matcher.bundle_id.is_some()
+                && matches!(
+                    rule.action,
+                    WindowDisposition::Route(_)
+                        | WindowDisposition::Floating
+                        | WindowDisposition::Tiled
+                )
+        })
+    }
+
     /// What the rules and built-in defaults say about `window`: the first matching user rule
     /// over the built-in default. Callers add the window's traits with
     /// [`DispositionPatch::over`].

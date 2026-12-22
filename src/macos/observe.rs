@@ -266,6 +266,7 @@ pub(super) fn observe_application(
     output: Rect,
     screen_locked: bool,
     fullscreen_apps: &mut HashSet<crate::AppInstanceId>,
+    config: Option<&crate::config::Config>,
 ) -> Option<AppObservation> {
     if pid <= 0
         || pid == std::process::id() as i32
@@ -343,7 +344,16 @@ pub(super) fn observe_application(
             matched_onscreen_layer0 = true;
         }
         match observe_window(
-            window_id, &bundle_id, regular, accessory, window, onscreen, output,
+            window_id,
+            &bundle_id,
+            ObservationPolicy {
+                regular,
+                accessory,
+                config,
+            },
+            window,
+            onscreen,
+            output,
         ) {
             Ok(WindowObservation::Observed(observation)) => {
                 cache_managed_window(&observation.id, window);
@@ -406,15 +416,40 @@ pub(super) fn observe_application(
     })
 }
 
+#[derive(Default)]
+pub(super) struct ObservationPolicy<'a> {
+    pub(super) regular: bool,
+    pub(super) accessory: bool,
+    pub(super) config: Option<&'a crate::config::Config>,
+}
+
+impl ObservationPolicy<'_> {
+    fn admits_dialog(
+        &self,
+        subrole: WindowSubrole,
+        bundle_id: &str,
+        window: &ObservedWindow,
+    ) -> bool {
+        self.regular
+            && !self.accessory
+            && subrole == WindowSubrole::Dialog
+            && self
+                .config
+                .is_some_and(|rules| rules.manages_borderless_dialog(bundle_id, window))
+    }
+}
+
 pub(super) fn observe_window(
     id: PhysicalWindowId,
     bundle_id: &str,
-    regular: bool,
-    accessory: bool,
+    policy: ObservationPolicy<'_>,
     window: &AXUIElement,
     onscreen: &HashMap<CGWindowID, i64>,
     output: Rect,
 ) -> Result<WindowObservation, String> {
+    let ObservationPolicy {
+        regular, accessory, ..
+    } = policy;
     let Some(&layer) = onscreen.get(&id.window_id) else {
         return Ok(WindowObservation::Ignored);
     };
@@ -557,10 +592,22 @@ pub(super) fn observe_window(
         zoom: TitleButton::Absent,
         close,
     };
-    if is_ignored(accessory, subrole, modal, bar, hint) {
+    let mut observed = ObservedWindow {
+        id,
+        frame,
+        resizable: false,
+        title: attributes
+            .get::<CFString>(WindowAttribute::Title)
+            .ok()
+            .map(|title| std::sync::Arc::from(title.to_string())),
+        document,
+    };
+    if is_ignored(accessory, subrole, modal, bar, hint)
+        && !policy.admits_dialog(subrole, bundle_id, &observed)
+    {
         if regular {
             log_observe_once(
-                &id.app,
+                &observed.id.app,
                 bundle_id,
                 "ignored",
                 &format!(
@@ -575,21 +622,11 @@ pub(super) fn observe_window(
         bar.zoom = title_button(&attributes, WindowAttribute::ZoomButton);
     }
     let dialog = is_dialog(accessory, subrole, modal, bar, hint);
-    let resizable = !dialog
+    observed.resizable = !dialog
         && attributes
             .is_settable("AXSize")
             .map_err(|error| format!("AXSize settable: {error:?}"))?;
-    let title = attributes
-        .get::<CFString>(WindowAttribute::Title)
-        .ok()
-        .map(|title| std::sync::Arc::from(title.to_string()));
-    Ok(WindowObservation::Observed(ObservedWindow {
-        id,
-        frame,
-        resizable,
-        title,
-        document,
-    }))
+    Ok(WindowObservation::Observed(observed))
 }
 
 fn optional_attr<T: objc2_core_foundation::ConcreteType>(
@@ -665,6 +702,55 @@ fn title_button(attributes: &WindowAttributes<'_>, button: WindowAttribute) -> T
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rule_only_relaxes_the_regular_dialog_heuristic() {
+        let bundle = "com.example.Viewer";
+        let config = crate::config::Config::parse(
+            "version = 1\n[[rules]]\nbundle_id = 'com.example.Viewer'\naction = 'float'",
+        )
+        .unwrap();
+        let window = ObservedWindow {
+            id: PhysicalWindowId {
+                app: crate::AppInstanceId {
+                    pid: 1,
+                    launched_at: 1,
+                },
+                window_id: 1,
+            },
+            frame: Rect {
+                x: 0,
+                y: 0,
+                width: 614,
+                height: 64,
+            },
+            resizable: false,
+            title: None,
+            document: None,
+        };
+        let bar = TitleBar {
+            close: TitleButton::Absent,
+            fullscreen: TitleButton::Absent,
+            zoom: TitleButton::Absent,
+        };
+        assert!(is_ignored(
+            false,
+            WindowSubrole::Dialog,
+            false,
+            bar,
+            DialogHint::default()
+        ));
+        let mut policy = ObservationPolicy {
+            regular: true,
+            ..Default::default()
+        };
+        assert!(!policy.admits_dialog(WindowSubrole::Dialog, bundle, &window));
+        policy.config = Some(&config);
+        assert!(policy.admits_dialog(WindowSubrole::Dialog, bundle, &window));
+        assert!(!policy.admits_dialog(WindowSubrole::Floating, bundle, &window));
+        policy.accessory = true;
+        assert!(!policy.admits_dialog(WindowSubrole::Dialog, bundle, &window));
+    }
 
     #[test]
     fn is_transient_ax_error_matches_only_cannot_complete_and_api_disabled() {

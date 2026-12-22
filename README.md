@@ -113,6 +113,9 @@ action = "route"
 workspace = 3
 ```
 
+For published apps that expose borderless dialogs, a matching bundle rule can opt them into
+management. See [window rules](docs/configuration.md#current-schema) for the scope and exclusions.
+
 Control the running agent or inspect state from Terminal:
 
 ```sh

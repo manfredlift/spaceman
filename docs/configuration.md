@@ -121,6 +121,24 @@ eligible windows tile.
   parked). Previously managed windows are released when next observed on screen, including after
   `Pause` restores them.
 
+For regular apps, a first matching `route`, `float`, or `tile` rule specifying a `bundle_id`
+also admits otherwise transient dialog windows (#1010). This may include search bars. Use a
+title matcher to narrow the rule if needed. For example, to keep all eligible Citrix Viewer
+dialogs floating together on B and park them when away:
+
+```toml
+[[rules]]
+bundle_id = "com.citrix.receiver.icaviewer.mac"
+action = "route"
+workspace = "B"
+windows = "all"
+```
+
+The app must expose movable windows to Accessibility. Overlays, accessory popovers, and tiny
+helpers (under 50 points on either axis) stay excluded. If both the focused window and the
+window list are absent, management must wait for a later observation. A separate Dock launcher
+may activate without focusing a viewer window. Raw CLI snapshots use the original heuristic.
+
 In Settings › Rules, drag app icons between workspace cards and `Floating`, click `+` / `Add app`
 (adding a second rule for an app opens `Title contains…` without pre-filling live window titles and
 inserts it ahead of the app-wide rule), or right-click a rule to edit `Title contains…`, switch to

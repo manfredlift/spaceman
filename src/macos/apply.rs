@@ -505,8 +505,10 @@ fn apply_window(
             observe_window(
                 id.clone(),
                 &bundle_id,
-                false,
-                accessory,
+                super::observe::ObservationPolicy {
+                    accessory,
+                    ..Default::default()
+                },
                 window,
                 onscreen.get(&id.app.pid)?,
                 settings.output,

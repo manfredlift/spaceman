@@ -265,13 +265,13 @@ impl<B: WorkspaceBackend> WorkspaceRuntime<B> {
         }
         let mut observation = self
             .backend
-            .snapshot_unless_cancelled(0, &outputs, cancelled)
+            .snapshot_unless_cancelled(0, &outputs, &self.config, cancelled)
             .map_err(|error| format!("Observation error: {error}"))?
             .ok_or(WorkerError::Cancelled)?;
         if self.recover_observed_unowned_parked(&observation, &mut already_rescued, &mut failed)? {
             observation = self
                 .backend
-                .snapshot_unless_cancelled(0, &outputs, cancelled)
+                .snapshot_unless_cancelled(0, &outputs, &self.config, cancelled)
                 .map_err(|error| format!("Observation error: {error}"))?
                 .ok_or(WorkerError::Cancelled)?;
             if self.has_observed_unowned_parked(&observation) {
