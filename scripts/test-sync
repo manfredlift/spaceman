@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""Offline end-to-end checks using temporary repositories, never a live fork."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+SYNC = Path(__file__).resolve().with_name("sync")
+FORK = "https://github.com/manfredlift/spaceman.git"
+UPSTREAM = "https://github.com/anomalyco/spaceman.git"
+
+
+def run(*args, fails=False):
+    r = subprocess.run(args, capture_output=True, text=True)
+    if bool(r.returncode) != fails:
+        raise AssertionError((args, r.returncode, r.stdout, r.stderr))
+    return r.stdout.strip()
+
+
+def git(*args):
+    return run("git", *args)
+
+
+def commit(file, text):
+    Path(file).write_text(text)
+    git("add", file)
+    git("commit", "-qm", file)
+    return git("rev-parse", "HEAD")
+
+
+def test():
+    # Exercise the production entry point against explicit local URLs.
+    fork = str(Path.cwd() / "fork.git")
+    upstream = str(Path.cwd() / "upstream.git")
+    git("init", "--bare", fork)
+    git("init", "--bare", upstream)
+    git("init", "-b", "dev", "source")
+    os.chdir("source")
+    base = commit("app", "original\n")
+    git("push", upstream, "dev")
+    git("push", fork, "dev")
+    git("switch", "-c", "fix/test")
+    patch = commit("app", "personal\n")
+    git("push", fork, "fix/test")
+    git("switch", "dev")
+    git("switch", "--orphan", "automation")
+    git("remote", "add", "origin", fork)
+    Path("scripts").mkdir()
+    Path("scripts/sync").write_text(SYNC.read_text().replace(FORK, fork).replace(UPSTREAM, upstream))
+    git("add", "scripts")
+    commit("patches.json", "[]")
+    git("push", "origin", "automation")
+
+    def dev():
+        return git("--git-dir", fork, "rev-parse", "dev")
+
+    def assemble(name, *extra):
+        run("python3", "scripts/sync", "assemble", name, *extra)
+        record = Path(name, "build.json").read_bytes()
+        sha = json.loads(record)["candidate"]
+        os.environ.update(RECORD=hashlib.sha256(record).hexdigest(), CANDIDATE=sha)
+        run("python3", "scripts/sync", "verify", name)
+        return sha
+
+    def promote(name, fails=False):
+        os.environ["GITHUB_RUN_ID"] = name
+        run("python3", "scripts/sync", "promote", name, fails=fails)
+
+    assert assemble("initial") == base
+    promote("initial")
+    assert "Skipping" in run("python3", "scripts/sync", "assemble", "skip")
+    assert assemble("forced", "--force") == base
+    manifest = [dict(name="test", branch="fix/test", commit=patch)]
+    commit("patches.json", json.dumps(manifest))
+    git("push", "origin", "automation")
+    first = assemble("first")
+    assert first == assemble("again")
+    assert dev() == base  # No promotion on a dry run or failed validation.
+    promote("first")
+    assert dev() == first
+    git("switch", "dev")
+    next_base = commit("new", "upstream change")
+    git("push", upstream, "dev")
+    git("switch", "automation")
+    updated = assemble("updated")
+    assert git("show", updated + ":app") == "personal"
+    assert git("rev-parse", updated + "^") == next_base
+    Path("updated/source.bundle").write_bytes(b"tampered")
+    promote("updated", fails=True)
+    assert dev() == first
+    assert updated == assemble("clean")
+    git("--git-dir", fork, "update-ref", "refs/heads/dev", base)
+    promote("clean", fails=True)
+    assert dev() == base
+    git("--git-dir", fork, "update-ref", "refs/heads/dev", first)
+    promote("clean")
+    assert dev() == updated
+    git("switch", "dev")
+    commit("app", "conflict\n")
+    git("push", upstream, "dev")
+    git("switch", "automation")
+    assert "app" in run("python3", "scripts/sync", "assemble", "conflict", fails=True)
+    git("switch", "dev")
+    commit("app", "personal\n")
+    git("push", upstream, "dev")
+    git("switch", "automation")
+    assert "Empty" in run("python3", "scripts/sync", "assemble", "empty", fails=True)
+    git("--git-dir", upstream, "update-ref", "refs/heads/dev", base)
+    assert "history changed" in run("python3", "scripts/sync", "assemble", "rewrite", fails=True)
+    assert dev() == updated
+    assert len(git("--git-dir", fork, "tag", "-l", "mf-*").splitlines()) == 3
+    print("Passed replay, skip, force, rollback tags, drift, tamper, conflict, empty and rewrite checks")
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    os.environ.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+                      GIT_AUTHOR_NAME="Test", GIT_AUTHOR_EMAIL="test@example.org",
+                      GIT_COMMITTER_NAME="Test", GIT_COMMITTER_EMAIL="test@example.org",
+                      GITHUB_RUN_ATTEMPT="1", RUN_URL="offline")
+    for key in ["GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY"]:
+        os.environ.pop(key, None)
+    os.chdir(tmp)
+    test()
