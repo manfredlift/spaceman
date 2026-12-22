@@ -920,3 +920,63 @@ fn shortcuts_never_bind_a_plain_or_shift_only_key() {
     }
     assert!(Config::parse("version = 1\n[shortcuts.bindings]\n\"alt+h\" = \"none\"").is_ok());
 }
+
+#[test]
+fn only_an_explicit_first_matching_management_rule_admits_a_borderless_dialog() {
+    let viewer = "com.citrix.receiver.icaviewer.mac";
+    let mut dialog = window(None);
+    dialog.resizable = false;
+    let parse = |rule: &str| {
+        Config::parse(&format!(
+            "version = 1\n[[rules]]\nbundle_id = '{viewer}'\n{rule}"
+        ))
+        .unwrap()
+    };
+    assert_eq!(
+        Config::default().manages_borderless_dialog(viewer, &dialog, true),
+        Some(false)
+    );
+    for action in ["ignore", "pin"] {
+        assert_eq!(
+            parse(&format!("action = '{action}'")).manages_borderless_dialog(viewer, &dialog, true),
+            Some(false)
+        );
+    }
+    for (action, management) in [("tile", Management::Tile), ("float", Management::Float)] {
+        let config = parse(&format!("action = '{action}'"));
+        assert_eq!(
+            config.manages_borderless_dialog(viewer, &dialog, true),
+            Some(true)
+        );
+        assert_eq!(
+            config.manages_borderless_dialog("other.app", &dialog, true),
+            Some(false)
+        );
+        assert_eq!(config.patch(viewer, &dialog).management, Some(management));
+    }
+    let config = parse("action = 'route'\nworkspace = 'B'\nwindows = 'all'");
+    assert_eq!(
+        config.manages_borderless_dialog(viewer, &dialog, true),
+        Some(true)
+    );
+    assert!(config.routes_every_window(viewer, &dialog));
+    assert!(
+        config
+            .patch(viewer, &dialog)
+            .over(DispositionPatch::traits(false, false))
+            .floats()
+    );
+    let config = parse(&format!(
+        "action = 'ignore'\n[[rules]]\nbundle_id = '{viewer}'\naction = 'tile'"
+    ));
+    assert_eq!(
+        config.manages_borderless_dialog(viewer, &dialog, true),
+        Some(false)
+    );
+    let title_only =
+        Config::parse("version = 1\n[[rules]]\ntitle = 'Panel'\naction = 'tile'").unwrap();
+    assert_eq!(
+        title_only.manages_borderless_dialog(viewer, &window(Some("Panel")), true),
+        Some(false)
+    );
+}

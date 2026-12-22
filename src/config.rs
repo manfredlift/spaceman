@@ -576,6 +576,40 @@ impl Config {
         })
     }
 
+    /// A built-in default or a title match across unrelated apps must never
+    /// opt a transient dialog into window management (#1010). `None` means
+    /// the first match depends on a title we could not read.
+    pub(crate) fn manages_borderless_dialog(
+        &self,
+        bundle_id: &str,
+        window: &ObservedWindow,
+        title_known: bool,
+    ) -> Option<bool> {
+        let rule = if title_known {
+            self.matching_rule(bundle_id, window)
+        } else {
+            // A title-scoped rule could match the unread title. Never skip
+            // it to opt in through a later bundle-level rule.
+            let first = self
+                .rules
+                .iter()
+                .find(|rule| rule.matcher.matches_bundle(bundle_id));
+            if first.is_some_and(|rule| rule.matcher.matches_titles()) {
+                return None;
+            }
+            first
+        };
+        Some(rule.is_some_and(|rule| {
+            rule.matcher.bundle_id.is_some()
+                && matches!(
+                    rule.action,
+                    WindowDisposition::Route(_)
+                        | WindowDisposition::Floating
+                        | WindowDisposition::Tiled
+                )
+        }))
+    }
+
     /// What the rules and built-in defaults say about `window`: the first matching user rule
     /// over the built-in default. Callers add the window's traits with
     /// [`DispositionPatch::over`].
@@ -742,15 +776,19 @@ impl Config {
 }
 
 impl WindowMatcher {
+    fn matches_bundle(&self, bundle_id: &str) -> bool {
+        self.bundle_id
+            .as_deref()
+            .is_none_or(|value| same_bundle_id(value, bundle_id))
+    }
+
     fn matches_with(
         &self,
         bundle_id: &str,
         window: &ObservedWindow,
         lower_title: &mut Option<String>,
     ) -> bool {
-        self.bundle_id
-            .as_deref()
-            .is_none_or(|value| same_bundle_id(value, bundle_id))
+        self.matches_bundle(bundle_id)
             && self
                 .title
                 .as_deref()

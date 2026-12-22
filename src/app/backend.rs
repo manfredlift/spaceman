@@ -45,6 +45,7 @@ pub(super) trait WorkspaceBackend {
         &mut self,
         cycle: u64,
         outputs: &macos::DisplayOutputs,
+        _config: &Config,
         cancelled: &AtomicBool,
     ) -> Result<Option<crate::NativeObservation>, String> {
         let observation = self.snapshot(cycle, outputs)?;
@@ -320,10 +321,11 @@ impl WorkspaceBackend for MacWorkspaceBackend {
         &mut self,
         cycle: u64,
         outputs: &macos::DisplayOutputs,
+        config: &Config,
         cancelled: &AtomicBool,
     ) -> Result<Option<crate::NativeObservation>, String> {
         // Checked before each app, so a cancelled cycle waits for one app's reads at most.
-        match macos::snapshot_in_outputs_while(cycle, outputs, || {
+        match macos::snapshot_with_rules(cycle, outputs, config, || {
             !cancelled.load(Ordering::Acquire)
         }) {
             Ok(observation) => Ok(Some(observation)),

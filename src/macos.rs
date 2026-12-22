@@ -142,7 +142,19 @@ pub fn snapshot_in_outputs_while(
     outputs: &DisplayOutputs,
     keep_going: impl Fn() -> bool,
 ) -> Result<NativeObservation, SnapshotError> {
-    snapshot_in_output_while(cycle, outputs.screen_union(), keep_going)
+    snapshot_in_output_while(cycle, outputs.screen_union(), None, keep_going)
+        .map(|(observation, _)| observation)
+}
+
+/// Only the workspace runtime applies user dispositions. Raw probes and
+/// standalone retile must keep filtering transient UI.
+pub(crate) fn snapshot_with_rules(
+    cycle: u64,
+    outputs: &DisplayOutputs,
+    config: &crate::config::Config,
+    keep_going: impl Fn() -> bool,
+) -> Result<NativeObservation, SnapshotError> {
+    snapshot_in_output_while(cycle, outputs.screen_union(), Some(config), keep_going)
         .map(|(observation, _)| observation)
 }
 
@@ -177,12 +189,13 @@ pub fn snapshot_in_output(
     cycle: u64,
     output: Rect,
 ) -> Result<(NativeObservation, Settings), SnapshotError> {
-    snapshot_in_output_while(cycle, output, || true)
+    snapshot_in_output_while(cycle, output, None, || true)
 }
 
 fn snapshot_in_output_while(
     cycle: u64,
     output: Rect,
+    config: Option<&crate::config::Config>,
     keep_going: impl Fn() -> bool,
 ) -> Result<(NativeObservation, Settings), SnapshotError> {
     autoreleasepool(|_| {
@@ -213,6 +226,7 @@ fn snapshot_in_output_while(
                 output,
                 screen_locked,
                 &mut fullscreen_apps,
+                config,
             ));
         }
         let mut extra_pids: Vec<_> = onscreen
@@ -235,6 +249,7 @@ fn snapshot_in_output_while(
                     output,
                     screen_locked,
                     &mut fullscreen_apps,
+                    config,
                 )
             {
                 applications.push(observed);
