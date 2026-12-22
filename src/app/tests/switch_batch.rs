@@ -720,3 +720,47 @@ fn rollback_switch_preserves_original_display_across_same_coords_replacement() {
         main.frame
     );
 }
+
+#[test]
+fn ordered_workspace_reveals_parked_float_on_returning_preferred_display() {
+    let all = three_outputs();
+    let displays = all.displays();
+    let before = macos::DisplayOutputs::new(displays[..2].to_vec()).unwrap();
+    let workspace = WorkspaceId::named('Z').unwrap();
+    let fallback = displays[1].frame;
+    let preferred = displays[2].frame;
+    let original = frame(fallback.x + 100);
+    let floated = window(61);
+    let config = Config::parse(
+        "version = 1\n[[workspaces]]\nworkspace = 'Z'\nmonitor = ['third-id', 'secondary-id']\n[[workspaces]]\nworkspace = 'P'\nmonitor = 'third-id'\n",
+    )
+    .unwrap();
+    let backend = FakeBackend {
+        frames: [(floated.clone(), original)].into(),
+        ..FakeBackend::default()
+    };
+    let mut rt = runtime_with_config(backend, config);
+    rt.note_outputs(&before);
+    rt.workspaces.own_floating(floated.clone(), workspace);
+    rt.workspaces.show_on(&displays[1].id, workspace);
+    let cancel = AtomicBool::new(false);
+    rt.switch(WorkspaceId::SIX, before, &cancel).unwrap();
+    assert_eq!(rt.parked.get(&floated), Some(&original));
+    rt.workspaces
+        .show_on(&displays[2].id, WorkspaceId::named('P').unwrap());
+    rt.follow_displays(&all);
+    assert_eq!(
+        rt.recovery_target(&floated),
+        Some(original),
+        "Pause/Quit recovery must keep the original frame"
+    );
+    assert_eq!(rt.backend.persisted.get(&floated), Some(&original));
+    assert_eq!(
+        rt.incoming_recovery_target(&floated, &all),
+        Some(frame(preferred.x + 100))
+    );
+    rt.switch(workspace, all, &cancel).unwrap();
+    assert_eq!(rt.backend.frames[&floated], frame(preferred.x + 100));
+    assert!(!rt.parked.contains_key(&floated));
+    assert!(!rt.backend.persisted.contains_key(&floated));
+}

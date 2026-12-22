@@ -72,6 +72,16 @@ impl<B: WorkspaceBackend> WorkspaceRuntime<B> {
             )
             .into());
         }
+        let target_selector = match old_selector {
+            DisplaySelector::Ordered(ref entries) => {
+                crate::config::WorkspaceMonitor::Ordered(entries.clone())
+                    .moved(&target_display.id, |entry| {
+                        outputs.resolve_entry(entry).map(|d| d.id.as_str())
+                    })
+                    .selector()
+            }
+            _ => target_selector,
+        };
         let target_display_id = target_display.id.clone();
         let target_display_name = target_display.name.clone();
         let target_output = target_display.frame;
@@ -410,9 +420,9 @@ impl<B: WorkspaceBackend> WorkspaceRuntime<B> {
 
         // Phase 4: persist the assignment in config.toml before committing
         // in-memory state so a config save failure rolls back cleanly.
-        if let Err(error) = self
-            .backend
-            .persist_workspace_monitor(moved_ws, &target_selector)
+        if let Err(error) =
+            self.backend
+                .persist_workspace_monitor(moved_ws, &old_selector, &target_selector)
         {
             log_event!(
                 "move-workspace rollback: could not persist config for workspace {}: {}",

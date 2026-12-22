@@ -610,6 +610,40 @@ impl<B: WorkspaceBackend> WorkspaceRuntime<B> {
         window: &crate::PhysicalWindowId,
         outputs: &macos::DisplayOutputs,
     ) -> Option<crate::Rect> {
+        if let Some(owner) = self.workspaces.floating_workspace_of(window)
+            && !self.workspaces.is_pinned(window)
+            && let DisplaySelector::Ordered(entries) = self.workspaces.assignment(owner)
+            && let Some(record) = self.parked.record(window)
+            && !Self::original_display_gone(record, outputs)
+        {
+            let preferred = outputs.resolve(self.workspaces.assignment(owner));
+            let original = match record.original_display.as_deref() {
+                Some(id) => outputs.displays().iter().find(|display| display.id == id),
+                None => outputs
+                    .displays()
+                    .iter()
+                    .find(|display| display.frame.contains_center(record.original)),
+            };
+            if let Some(original) = original
+                && original.id != preferred.id
+                && (original.is_main
+                    || entries.iter().any(|entry| {
+                        outputs
+                            .resolve_entry(entry)
+                            .is_some_and(|display| display.id == original.id)
+                    }))
+            {
+                // A preferred monitor can return while the window is parked
+                // on a still-connected fallback. On workspace reveal, retain
+                // the float's size and relative position on the new display.
+                // Pause and quit still use the original recovery record.
+                return Some(super::move_workspace::translate_frame_to_output(
+                    record.original,
+                    original.frame,
+                    preferred.frame,
+                ));
+            }
+        }
         self.recovery_target_with(window, Some(outputs), |outputs| {
             self.workspaces.floating_workspace_of(window).map_or_else(
                 || outputs.main().frame,

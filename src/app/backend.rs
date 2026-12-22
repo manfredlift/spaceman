@@ -265,6 +265,7 @@ pub(super) trait WorkspaceBackend {
     fn persist_workspace_monitor(
         &mut self,
         workspace: WorkspaceId,
+        previous: &DisplaySelector,
         selector: &DisplaySelector,
     ) -> Result<(), String>;
     /// Best-effort diagnostics; a journal failure never affects management.
@@ -573,10 +574,11 @@ impl WorkspaceBackend for MacWorkspaceBackend {
     fn persist_workspace_monitor(
         &mut self,
         workspace: WorkspaceId,
+        previous: &DisplaySelector,
         selector: &DisplaySelector,
     ) -> Result<(), String> {
         let path = crate::config::config_path().ok_or("HOME is unavailable")?;
-        crate::config::save_workspace_monitor_at(&path, workspace, selector).map(|_| ())
+        crate::config::save_workspace_move_at(&path, workspace, previous, selector).map(|_| ())
     }
 
     fn journal(&mut self, line: &crate::journal::JournalLine) {

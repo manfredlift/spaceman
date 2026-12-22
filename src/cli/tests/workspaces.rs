@@ -337,3 +337,47 @@ fn workspaces_launch_supports_multi_app_arrays_and_keeps_single_string_toml_form
         ]
     );
 }
+
+#[test]
+fn ordered_monitors_survive_cli_edits() {
+    let temp = TempConfig::new("ordered");
+    temp.write("version = 1\n# shared\n[[workspaces]]\nworkspace = 2\nmonitor = ['away', 'main'] # desk\nlaunch = 'com.example.Test'\n");
+    assert_eq!(
+        temp.run(&["workspaces", "assign", "2", "desk-b"]).exit_code,
+        0
+    );
+    let listing: Value =
+        serde_json::from_str(&temp.run(&["workspaces", "list", "--json"]).stdout.unwrap()).unwrap();
+    let entry = &listing["workspaces"][1];
+    assert_eq!(
+        entry["monitor"],
+        serde_json::json!(["desk-b", "away", "main"])
+    );
+    assert_eq!(entry["launch"], "com.example.Test");
+    assert!(temp.read().contains("# shared") && temp.read().contains("# desk"));
+    assert_eq!(temp.run(&["workspaces", "clear", "2"]).exit_code, 0);
+    assert!(temp.read().contains("com.example.Test"));
+}
+
+#[test]
+fn workspaces_list_marks_ignored_monitor_in_per_display_mode() {
+    let temp = TempConfig::new("workspaces-list-per-display");
+    temp.write("version = 1\n[settings]\nper_display_workspaces = true\n[[workspaces]]\nworkspace = 2\nmonitor = ['main', 'away']\n[[workspaces]]\nworkspace = 'Z'\nmonitor = ['main', 'away']\n");
+    let outcome = temp.run(&["workspaces", "list", "--json"]);
+    assert_eq!(outcome.exit_code, 0, "{:?}", outcome.stderr);
+    let listed: Value = serde_json::from_str(&outcome.stdout.unwrap()).unwrap();
+    let entries = listed["workspaces"].as_array().unwrap();
+    let two = entries
+        .iter()
+        .find(|entry| entry["workspace"] == 2)
+        .unwrap();
+    assert_eq!(two["monitor"], serde_json::json!(["main", "away"]));
+    assert_eq!(two["ignored_in_per_display_mode"], true);
+    assert!(two.get("display_id").is_none());
+    assert!(two.get("resolved").is_none());
+    let z = entries
+        .iter()
+        .find(|entry| entry["workspace"] == "Z")
+        .unwrap();
+    assert!(z.get("ignored_in_per_display_mode").is_none());
+}

@@ -128,12 +128,24 @@ impl DisplayOutputs {
     #[must_use]
     pub fn resolve_exact(&self, selector: &DisplaySelector) -> Option<&DisplayOutput> {
         match selector {
+            DisplaySelector::Ordered(entries) => {
+                entries.iter().find_map(|entry| self.resolve_entry(entry))
+            }
             DisplaySelector::Main => Some(self.main()),
             DisplaySelector::Secondary => self.secondary(),
             DisplaySelector::Preferred(preferred) => self
                 .displays
                 .iter()
                 .find(|display| display.id == *preferred || display.name == *preferred),
+        }
+    }
+
+    #[must_use]
+    pub fn resolve_entry(&self, entry: &str) -> Option<&DisplayOutput> {
+        match entry {
+            "main" => Some(self.main()),
+            "secondary" => self.secondary(),
+            key => self.displays.iter().find(|d| d.id == key || d.name == key),
         }
     }
 
@@ -568,6 +580,31 @@ mod tests {
             display("studio-b", "Studio Display", -100, false),
         ])
         .unwrap()
+    }
+
+    #[test]
+    fn ordered_monitors_resolve_in_preference_order_and_reconnect() {
+        let all = three_displays();
+        let desk =
+            DisplayOutputs::new(vec![all.main().clone(), all.displays()[2].clone()]).unwrap();
+        let laptop = DisplayOutputs::new(vec![all.main().clone()]).unwrap();
+        let list = |items: &[&str]| {
+            DisplaySelector::Ordered(items.iter().map(|s| s.to_string()).collect())
+        };
+        let both = list(&["studio-a", "studio-b"]);
+        assert_eq!(all.resolve(&both).id, "studio-a");
+        assert_eq!(desk.resolve(&both).id, "studio-b");
+        assert!(laptop.resolve_exact(&both).is_none());
+        assert!(laptop.resolve(&both).is_main);
+        assert_eq!(all.resolve(&both).id, "studio-a");
+        assert_eq!(all.resolve(&list(&["studio-b", "studio-a"])).id, "studio-b");
+        assert_eq!(
+            all.resolve(&list(&["missing", "Studio Display"])).id,
+            "studio-a"
+        );
+        assert_eq!(desk.resolve(&list(&["secondary", "main"])).id, "studio-b");
+        assert!(laptop.resolve(&list(&["secondary", "main"])).is_main);
+        assert!(all.resolve(&list(&["main", "secondary"])).is_main);
     }
 
     #[test]

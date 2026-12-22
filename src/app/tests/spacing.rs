@@ -228,9 +228,11 @@ impl WorkspaceBackend for ToleranceAwareBackend {
     fn persist_workspace_monitor(
         &mut self,
         workspace: WorkspaceId,
+        previous: &DisplaySelector,
         selector: &DisplaySelector,
     ) -> Result<(), String> {
-        self.0.persist_workspace_monitor(workspace, selector)
+        self.0
+            .persist_workspace_monitor(workspace, previous, selector)
     }
     fn journal(&mut self, line: &crate::journal::JournalLine) {
         self.0.journal(line);

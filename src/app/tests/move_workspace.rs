@@ -918,3 +918,70 @@ fn rollback_move_workspace_preserves_original_display_across_same_coords_replace
         main.frame
     );
 }
+
+#[test]
+fn explicit_move_updates_only_the_connected_desk() {
+    let config = Config::parse(
+        "version = 1\n[[workspaces]]\nworkspace = 2\nmonitor = ['offline','main-id','secondary']\n",
+    )
+    .unwrap();
+    let id = window(10);
+    let backend = FakeBackend {
+        focused: Some(id.clone()),
+        frames: [(id.clone(), frame(50))].into(),
+        ..FakeBackend::default()
+    };
+    let mut runtime = runtime_with_config(backend, config);
+    bind(&mut runtime, WorkspaceId::TWO, &id);
+    runtime.workspaces.show_on("main-id", WorkspaceId::TWO);
+    runtime
+        .move_workspace_to_display(DisplayTarget::Next, outputs(), &AtomicBool::new(false))
+        .unwrap();
+    let expected = DisplaySelector::Ordered(vec![
+        "secondary-id".into(),
+        "offline".into(),
+        "secondary".into(),
+    ]);
+    assert_eq!(runtime.workspaces.assignment(WorkspaceId::TWO), &expected);
+    assert_eq!(
+        runtime.backend.persisted_monitors,
+        vec![(WorkspaceId::TWO, expected)]
+    );
+}
+
+#[test]
+fn move_workspace_rolls_back_when_sync_changed_the_monitor_list() {
+    let dir = std::env::temp_dir().join(format!(
+        "spaceman-move-ws-sync-{}-{}",
+        std::process::id(),
+        crate::config::now().as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("config.toml");
+    let before = "version = 1\n[[workspaces]]\nworkspace = 1\nmonitor = ['main-id', 'old-desk']\n";
+    let synced = before.replace("'old-desk'", "'old-desk', 'new-desk'");
+    let id = window(10);
+    let original = outputs().main().frame;
+    let backend = FakeBackend {
+        focused: Some(id.clone()),
+        frames: [(id.clone(), original)].into(),
+        config_path: Some(path.clone()),
+        ..FakeBackend::default()
+    };
+    let mut runtime = runtime_with_config(backend, Config::parse(before).unwrap());
+    bind(&mut runtime, WorkspaceId::ONE, &id);
+    runtime.workspaces.show_on("main-id", WorkspaceId::ONE);
+    // Disk no longer agrees with the config used by the running worker.
+    std::fs::write(&path, &synced).unwrap();
+    let outcome =
+        runtime.move_workspace_to_display(DisplayTarget::Next, outputs(), &AtomicBool::new(false));
+    let saved = std::fs::read_to_string(&path).unwrap();
+    drop(std::fs::remove_dir_all(&dir));
+    assert_eq!(saved, synced);
+    let error = outcome
+        .err()
+        .expect("stale original assignment must reject the move");
+    assert!(format!("{error:?}").contains("monitor changed on disk"));
+    assert_eq!(runtime.backend.frames[&id], original);
+    assert!(runtime.backend.persisted_monitors.is_empty());
+}

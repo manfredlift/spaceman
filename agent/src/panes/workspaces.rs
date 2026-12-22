@@ -12,7 +12,7 @@ pub(crate) use displays::{
 
 use rune::{El, Tx, row, text};
 use rune_kit::{Menu as KitMenu, MenuItem, Placement, SegmentedControl};
-use spaceman::{WorkspaceId, shortcuts::Shortcuts};
+use spaceman::{WorkspaceId, config::WorkspaceMonitor, shortcuts::Shortcuts};
 
 use crate::{
     Menu, Pane, Ui, apps,
@@ -38,7 +38,9 @@ const APP_NAME_MAX_W: f32 = 132.0;
 fn default_monitor(workspace: WorkspaceId) -> &'static str {
     match spaceman::Workspaces::default_assignment(workspace) {
         spaceman::DisplaySelector::Secondary => SECONDARY,
-        spaceman::DisplaySelector::Main | spaceman::DisplaySelector::Preferred(_) => MAIN,
+        spaceman::DisplaySelector::Main
+        | spaceman::DisplaySelector::Preferred(_)
+        | spaceman::DisplaySelector::Ordered(_) => MAIN,
     }
 }
 
@@ -47,6 +49,51 @@ fn default_monitor(workspace: WorkspaceId) -> &'static str {
 fn effective_monitor(doc: &Doc, workspace: WorkspaceId) -> String {
     doc.monitor(workspace)
         .unwrap_or_else(|| default_monitor(workspace).to_owned())
+}
+
+fn connected_id<'a>(choices: &'a [Choice], entry: &str) -> Option<&'a str> {
+    let choice = &choices[displays::index_of(choices, entry)?];
+    choice.id.as_deref()
+}
+
+fn resolved_monitor(doc: &Doc, workspace: WorkspaceId, choices: &[Choice]) -> String {
+    if let Some(WorkspaceMonitor::Ordered(entries)) = doc.monitor_spec(workspace) {
+        return entries
+            .into_iter()
+            .find(|entry| connected_id(choices, entry).is_some())
+            .unwrap_or_else(|| MAIN.to_owned());
+    }
+    effective_monitor(doc, workspace)
+}
+
+fn pick_monitor(
+    doc: &mut Doc,
+    workspace: WorkspaceId,
+    picked: &Choice,
+    current_choices: &[Choice],
+) -> Result<(), String> {
+    // A role label or its segment index may now refer to a different screen.
+    // If a concrete display was picked, honor only that same display.
+    let current = if let Some(id) = &picked.id {
+        current_choices
+            .iter()
+            .find(|choice| choice.id.as_ref() == Some(id))
+    } else {
+        current_choices
+            .iter()
+            .find(|choice| choice.selector == picked.selector && choice.id.is_none())
+    }
+    .ok_or("The selected display changed or disconnected; choose a display again.")?;
+    if let Some(spec @ WorkspaceMonitor::Ordered(_)) = doc.monitor_spec(workspace) {
+        let updated = spec.moved(&current.selector, |key| connected_id(current_choices, key));
+        doc.set_monitor_spec(workspace, Some(updated));
+    } else {
+        doc.set_monitor(
+            workspace,
+            override_for(workspace, &current.selector).as_deref(),
+        );
+    }
+    Ok(())
 }
 
 /// Reads the connected displays when Settings › Workspaces is on screen, about once a second, so
@@ -98,7 +145,7 @@ fn sections(doc: &Doc, choices: &[Choice], workspaces: Vec<WorkspaceId>) -> Vec<
     let mut buckets: Vec<Vec<WorkspaceId>> = (0..choices.len()).map(|_| Vec::new()).collect();
     let mut unplugged = Vec::new();
     for workspace in workspaces {
-        match displays::index_of(choices, &effective_monitor(doc, workspace)) {
+        match displays::index_of(choices, &resolved_monitor(doc, workspace, choices)) {
             Some(index) => buckets[index].push(workspace),
             None => unplugged.push(workspace),
         }
@@ -222,7 +269,7 @@ pub fn pane(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> El {
             let rows: Vec<El> = named
                 .into_iter()
                 .map(|workspace| {
-                    let target = effective_monitor(&ui.doc, workspace);
+                    let target = resolved_monitor(&ui.doc, workspace, &choices);
                     monitor_row(ui, p, &choices, &shortcuts, workspace, &target, layer)
                 })
                 .collect();
@@ -247,7 +294,7 @@ pub fn pane(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> El {
                     .workspaces
                     .iter()
                     .map(|workspace| {
-                        let target = effective_monitor(&ui.doc, *workspace);
+                        let target = resolved_monitor(&ui.doc, *workspace, &choices);
                         monitor_row(ui, p, &choices, &shortcuts, *workspace, &target, layer)
                     })
                     .collect()
@@ -595,18 +642,24 @@ fn monitor_row(
     layer: &mut Vec<El>,
 ) -> El {
     let (labels, selected) = picker(choices, effective);
-    let selectors: Vec<String> = choices
-        .iter()
-        .map(|choice| choice.selector.clone())
-        .collect();
+    let available = choices.to_vec();
     let picker = SegmentedControl::new(&labels, Some(selected))
         .fit()
         .on_pick(move |ui: &mut Ui, index, _: &mut Tx| {
-            let Some(chosen) = selectors.get(index) else {
+            let Some(picked) = available.get(index) else {
                 return;
             };
-            let monitor = override_for(workspace, chosen);
-            ui.edit(|doc| doc.set_monitor(workspace, monitor.as_deref()));
+            // Refresh at the click, not at render time. Failed discovery is
+            // not evidence that any saved display is connected or gone.
+            let fixture = ui.fixture;
+            ui.try_edit(|doc| {
+                if fixture {
+                    return pick_monitor(doc, workspace, picked, &available);
+                }
+                let connected =
+                    read_displays().ok_or("Could not read the connected displays; try again.")?;
+                pick_monitor(doc, workspace, picked, &displays::choices(&connected))
+            });
         })
         .build(p.k)
         .key("monitor");
@@ -617,8 +670,22 @@ fn monitor_row(
         .flatten();
     let launch_el = launch_control(ui, p, workspace, &launches, compact, layer);
     let title = row_title(shortcuts, workspace);
-    let description = full_row_description(choices, workspace, effective, compact_name.as_deref())
-        .map(|copy| (copy, p.muted()));
+    let description = match ui.doc.monitor_spec(workspace) {
+        Some(WorkspaceMonitor::Ordered(entries)) => {
+            let note = entries
+                .iter()
+                .position(|key| connected_id(choices, key).is_some())
+                .map_or_else(
+                    || "No match · using Main".to_owned(),
+                    |i| format!("Preference {} of {}", i + 1, entries.len()),
+                );
+            Some(
+                compact_name.map_or_else(|| note.clone(), |app| format!("Launches {app} · {note}")),
+            )
+        }
+        _ => full_row_description(choices, workspace, effective, compact_name.as_deref()),
+    }
+    .map(|copy| (copy, p.muted()));
     controls::setting_row(
         p,
         &format!("workspace-{workspace}"),

@@ -981,3 +981,27 @@ fn display_map_invariants_drop_absent_lane_and_self_referential_previous() {
     rt_clean.retain_named(|ws| ws == named_a || ws == named_b);
     assert_eq!(rt_clean.active_for(&ext), Some(pool1_ws1));
 }
+
+#[test]
+fn restore_preserves_front_when_synced_list_edits_only_a_disconnected_display() {
+    let z = WorkspaceId::named('Z').unwrap();
+    let old = DisplaySelector::Ordered(vec!["old-home".into(), "work".into()]);
+    let new = DisplaySelector::Ordered(vec!["new-home".into(), "work".into()]);
+    let mut before = Workspaces::default();
+    before.enable(z);
+    before.set_assignment(z, old);
+    before.show_on("work", WorkspaceId::SIX);
+    before.show_on("work", z);
+    let state = before.state();
+    let restore = |same_display| {
+        let mut restored = Workspaces::default();
+        restored.enable(z);
+        restored.set_assignment(z, new.clone());
+        restored.restore_with(state.clone(), |display, lane| {
+            same_display && display == "work" && lane == &new
+        });
+        restored.state().fronts
+    };
+    assert_eq!(restore(true), vec![("work".to_owned(), new.clone())]);
+    assert!(!restore(false).iter().any(|(_, lane)| lane == &new));
+}

@@ -22,6 +22,8 @@ pub enum DisplaySelector {
     Main,
     Secondary,
     Preferred(String),
+    /// One stable lane across display changes. Resolve against live outputs.
+    Ordered(Vec<String>),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -88,6 +90,7 @@ impl DisplaySelector {
             Self::Main => "main",
             Self::Secondary => "secondary",
             Self::Preferred(value) => value.as_str(),
+            Self::Ordered(entries) => entries.first().map_or("main", String::as_str),
         }
     }
 }
@@ -217,7 +220,62 @@ impl Workspaces {
     }
 
     pub(crate) fn restore(&mut self, state: WorkspaceState) {
+        self.restore_with(state, |_, _| false);
+    }
+
+    pub(crate) fn restore_with(
+        &mut self,
+        mut state: WorkspaceState,
+        still_on_display: impl Fn(&str, &DisplaySelector) -> bool,
+    ) {
         self.enabled.extend(state.named_workspaces_in_use());
+        // A synced list edit can rename a lane without moving the active
+        // workspace on this desk. Migrate only an unambiguous saved front
+        // that the new selector still resolves to on its original display.
+        let renames: Vec<_> = state
+            .active
+            .iter()
+            .filter_map(|(old, workspace)| {
+                let new = self.assignment(*workspace);
+                if old == new
+                    || self.per_display && workspace.number().is_some()
+                    || !matches!(old, DisplaySelector::Ordered(_))
+                        && !matches!(new, DisplaySelector::Ordered(_))
+                    || state
+                        .active
+                        .iter()
+                        .any(|(lane, ws)| lane == new && self.assignment(*ws) == new)
+                    || !state
+                        .fronts
+                        .iter()
+                        .any(|(display, lane)| lane == old && still_on_display(display, new))
+                {
+                    return None;
+                }
+                Some((old.clone(), new.clone()))
+            })
+            .collect();
+        let unambiguous_rename = |lane: &DisplaySelector| {
+            let (_, new) = renames.iter().find(|(old, _)| old == lane)?;
+            (renames
+                .iter()
+                .filter(|(_, candidate)| candidate == new)
+                .count()
+                == 1)
+                .then_some(new)
+        };
+        for (lane, _) in state.active.iter_mut().chain(&mut state.previous) {
+            if let Some(new) = unambiguous_rename(lane) {
+                *lane = new.clone();
+            }
+        }
+        for (display, lane) in &mut state.fronts {
+            if let Some(new) = unambiguous_rename(lane)
+                && still_on_display(display, new)
+            {
+                *lane = new.clone();
+            }
+        }
         let WorkspaceState {
             active,
             previous,

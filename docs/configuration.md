@@ -374,6 +374,33 @@ accepts `"main"`, `"secondary"` (first non-main display), or an exact display UU
 `main` and reclaim their workspace lane on reconnect; Settings › Workspaces preserves unplugged UUID
 assignments under `Disconnected displays`.
 
+To share one assignment across desks (#1009), use a nonempty ordered array:
+
+```toml
+[[workspaces]]
+workspace = 2
+monitor = ["AAAAAAAA-0000-0000-0000-000000000000", "BBBBBBBB-0000-0000-0000-000000000000", "secondary"]
+```
+
+Each entry accepts the same values as a scalar. The first connected match wins, with duplicate
+names resolved in macOS discovery order. If nothing matches, Spaceman uses Main. Disconnecting
+or reconnecting a display never edits the file. Settings shows the active preference number
+or fallback, and `spaceman workspaces list --json` reports the configured monitor, matched
+entry (`resolved`) and display UUID (`display_id`) when available. In per-display mode, numbered
+workspaces report `ignored_in_per_display_mode` instead of an effective monitor assignment.
+
+For lists, Option+Shift+Tab, Settings and `spaceman workspaces assign` put the selected UUID
+first, discard other connected UUIDs and names, and retain roles and disconnected entries in
+order without duplicates. Settings rechecks connected displays when you pick. If a synced edit
+changes the workspace's assignment during a keyboard move, the move rolls back; retry once the
+config reloads. A parked float returns to the workspace's preferred display when you switch back
+if it was parked on a still-connected fallback.
+
+An unmatched CLI argument stays literal. One remaining entry saves as a scalar. Scalar assignments
+keep the existing replacement behavior. Upgrade both Macs before syncing arrays. Before downgrading,
+restore a scalar config and compatible workspace state from backup, since saved display lanes can
+also contain ordered selectors.
+
 `[[workspaces]] launch` takes either a single macOS bundle ID (`launch = "com.tinyspeck.slackmacgap"`)
 or an ordered, duplicate-free array of bundle IDs
 (`launch = ["com.mitchellh.ghostty", "com.apple.Notes", "com.brave.Browser"]`; `monitor` is optional):

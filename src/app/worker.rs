@@ -21,6 +21,7 @@ pub(super) fn spawn_worker(
                 parked,
                 config,
                 workspace_state,
+                initial_outputs.as_ref(),
             ));
             runtime.restore_window_memory(load_window_memory());
             runtime.journal_start(!restore_on_start);

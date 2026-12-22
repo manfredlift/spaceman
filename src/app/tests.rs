@@ -825,13 +825,14 @@ impl WorkspaceBackend for FakeBackend {
     fn persist_workspace_monitor(
         &mut self,
         workspace: WorkspaceId,
+        previous: &DisplaySelector,
         selector: &DisplaySelector,
     ) -> Result<(), String> {
         if self.fail_persist_config {
             return Err("injected config persistence failure".into());
         }
         if let Some(path) = &self.config_path {
-            crate::config::save_workspace_monitor_at(path, workspace, selector)?;
+            crate::config::save_workspace_move_at(path, workspace, previous, selector)?;
         }
         self.persisted_monitors.push((workspace, selector.clone()));
         Ok(())

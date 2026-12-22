@@ -638,3 +638,42 @@ fn per_display_workspaces_toggle_round_trips_and_composes_with_launch_on_switch(
         false
     });
 }
+
+#[test]
+fn ordered_monitor_uses_connected_choices_and_keeps_the_other_desk() {
+    let mut doc = Doc::parse(
+        "version = 1\n[[workspaces]]\nworkspace = 2\nmonitor = ['away','Studio Display','secondary'] # desk\n",
+    );
+    let pair = fixture_pair();
+    let ws = WorkspaceId::TWO;
+    let both = choices(&pair);
+    assert_eq!(resolved_monitor(&doc, ws, &both), "Studio Display");
+    assert_eq!(resolved_monitor(&doc, ws, &choices(&pair[..1])), MAIN);
+    assert_eq!(resolved_monitor(&doc, ws, &both), "Studio Display");
+    pick_monitor(&mut doc, ws, &both[0], &both).unwrap();
+    assert_eq!(
+        doc.monitor_spec(ws).unwrap().entries(),
+        &[pair[0].id.clone(), "away".into(), "secondary".into()]
+    );
+    assert_eq!(resolved_monitor(&doc, ws, &both), pair[0].id);
+}
+
+#[test]
+fn monitor_picker_checks_current_displays_before_pruning() {
+    let pair = fixture_pair();
+    let rendered = choices(&pair);
+    let refreshed = choices(&pair[..1]);
+    let ws = WorkspaceId::TWO;
+    let mut doc = Doc::parse(&format!(
+        "version = 1\n[[workspaces]]\nworkspace = 2\nmonitor = ['away', '{}']\n",
+        pair[1].id,
+    ));
+    let original = doc.source().to_owned();
+    assert!(pick_monitor(&mut doc, ws, &rendered[1], &refreshed).is_err());
+    assert_eq!(doc.source(), original);
+    pick_monitor(&mut doc, ws, &rendered[0], &refreshed).unwrap();
+    assert_eq!(
+        doc.monitor_spec(ws).unwrap().entries(),
+        &[pair[0].id.clone(), "away".into(), pair[1].id.clone()]
+    );
+}

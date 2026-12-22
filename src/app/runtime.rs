@@ -130,9 +130,17 @@ impl WorkspaceRuntime<MacWorkspaceBackend> {
         parked: HashMap<crate::PhysicalWindowId, crate::Rect>,
         config: Config,
         workspace_state: Option<crate::workspace::WorkspaceState>,
+        initial_outputs: Option<&macos::DisplayOutputs>,
     ) -> Self {
         let backend = MacWorkspaceBackend::new();
-        Self::with_backend_config_state(scope, backend, parked, config, workspace_state)
+        Self::with_backend_config_state_on_outputs(
+            scope,
+            backend,
+            parked,
+            config,
+            workspace_state,
+            initial_outputs,
+        )
     }
 }
 
@@ -443,6 +451,7 @@ impl<B: WorkspaceBackend> WorkspaceRuntime<B> {
         Self::with_backend_config_state(scope, backend, parked, config, None)
     }
 
+    #[cfg(test)]
     pub(super) fn with_backend_config_state(
         scope: ManagementScope,
         backend: B,
@@ -450,11 +459,33 @@ impl<B: WorkspaceBackend> WorkspaceRuntime<B> {
         config: Config,
         workspace_state: Option<crate::workspace::WorkspaceState>,
     ) -> Self {
+        Self::with_backend_config_state_on_outputs(
+            scope,
+            backend,
+            parked,
+            config,
+            workspace_state,
+            None,
+        )
+    }
+
+    pub(super) fn with_backend_config_state_on_outputs(
+        scope: ManagementScope,
+        backend: B,
+        parked: HashMap<crate::PhysicalWindowId, crate::Rect>,
+        config: Config,
+        workspace_state: Option<crate::workspace::WorkspaceState>,
+        initial_outputs: Option<&macos::DisplayOutputs>,
+    ) -> Self {
         let restored_workspace_state = workspace_state.is_some();
         let mut workspaces = Workspaces::default();
         config.configure_workspaces(&mut workspaces);
         if let Some(state) = workspace_state {
-            workspaces.restore(state);
+            if let Some(outputs) = initial_outputs {
+                workspaces.restore_with(state, |display, lane| outputs.resolve(lane).id == display);
+            } else {
+                workspaces.restore(state);
+            }
             let named: HashSet<_> = config.named_workspaces().collect();
             workspaces.retain_named(|workspace| named.contains(&workspace));
         }
