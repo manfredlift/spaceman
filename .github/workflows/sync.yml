@@ -21,6 +21,7 @@ on:
         options:
           - macos-15
           - macos-26
+          - xcode-27
           - macos-26-intel
 
 permissions:

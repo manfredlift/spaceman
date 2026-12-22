@@ -37,8 +37,9 @@ icons and plist. The installer tests use fixtures. No live window tests or insta
 Only standard hosted runners are used. The Git bundle expires after one day.
 
 If the macOS 15 Apple Silicon runner times out in the queue, a manual run can select
-`-f runner=macos-26` for another Apple Silicon image. To diagnose macOS compilation and
-tests while Apple Silicon runners are unavailable, select `-f runner=macos-26-intel`.
+`-f runner=macos-26` or `-f runner=xcode-27` for another standard Apple Silicon image.
+To diagnose macOS compilation and tests while Apple Silicon runners are unavailable,
+select `-f runner=macos-26-intel`.
 Intel jobs are diagnostic only, even when `dry_run=false`. The scheduled runs use macOS 15.
 
 Promotion checks the artifact ID and digests, exact tested commit, upstream, pins, automation,
