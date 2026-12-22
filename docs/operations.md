@@ -36,10 +36,14 @@ forced run can revalidate identical inputs. Validation uses the pinned Rust tool
 icons and plist. The installer tests use fixtures. No live window tests or installs run.
 Only standard hosted runners are used. The Git bundle expires after one day.
 
-If the macOS 15 Apple Silicon runner times out in the queue, a manual run can select
+If the macOS 15 Apple Silicon runner is not acquired, a manual run can select
 `-f runner=macos-26` or `-f runner=xcode-27` for another standard Apple Silicon image.
-To diagnose macOS compilation and tests while Apple Silicon runners are unavailable,
-select `-f runner=macos-26-intel`.
+The validation job's `timeout-minutes` starts once a runner is executing it; increasing
+it does not extend the hosted runner allocation window. If Xcode 26.3's `actool` fails
+with missing CoreMedia symbols or an `AssetCatalogAgent-AssetRuntime` disconnect after
+compilation, repeat a dry run on `macos-26` with its image-default Xcode before changing
+the scheduled runner. To diagnose macOS compilation and tests while Apple Silicon
+runners are unavailable, select `-f runner=macos-26-intel`.
 Intel jobs are diagnostic only, even when `dry_run=false`. The scheduled runs use macOS 15.
 
 Promotion checks the artifact ID and digests, exact tested commit, upstream, pins, automation,
