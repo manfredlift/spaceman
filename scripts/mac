@@ -10,7 +10,8 @@ case "$(git remote get-url origin)" in
   *) fail "Unexpected origin" ;;
 esac
 state="$HOME/.local/share/spaceman"
-support="$HOME/Library/Application Support/Spaceman"
+support="${SPACEMAN_APPLICATION_SUPPORT:-$HOME/Library/Application Support/Spaceman}"
+config="${SPACEMAN_CONFIG:-$support/config.toml}"
 app=/Applications/Spaceman.app
 label="gui/$(id -u)/anomaly.spaceman.updater"
 stamp="$state/installed-rev"
@@ -28,11 +29,28 @@ same_clone() {
     [[ "$(git -C "$path" rev-parse --path-format=absolute --git-common-dir)" == "$(git rev-parse --path-format=absolute --git-common-dir)" ]] &&
     [[ -z "$(git -C "$path" status --porcelain)" ]] || fail "Inspect existing worktree: $path"
 }
+fetch_history() {
+  git fetch -q origin 'refs/heads/mf-state:refs/remotes/origin/mf-state' 'refs/tags/mf-*:refs/tags/mf-*'
+}
+build_field() {
+  git show "$1:build.json" | python3 -c 'import sys,json; print(json.load(sys.stdin)[sys.argv[1]])' "$2"
+}
+validated_sha() {
+  local tag=$1 sha record
+  [[ "$tag" =~ ^mf-[0-9]{8}-[0-9a-f]{8}-[0-9]+-[0-9]+$ ]] || fail "Use a successful mf-* tag"
+  sha=$(git rev-parse --verify "refs/tags/$tag^{commit}") || return
+  record=$(git log -1 --format=%H --grep="^$tag$" origin/mf-state) || return
+  [[ -n "$record" && "$(build_field "$record" tag)" == "$tag" ]] || fail "Tag absent from promotion history"
+  [[ "$sha" == "$(build_field "$record" candidate)" ]] || fail "Tag differs from the tested revision"
+  printf '%s\n' "$sha"
+}
 fetch_channel() {
-  git fetch -q origin '+refs/heads/dev:refs/remotes/origin/dev' \
-      'refs/heads/mf-state:refs/remotes/origin/mf-state' 'refs/tags/mf-*:refs/tags/mf-*'
-  latest=$(git show origin/mf-state:build.json | python3 -c 'import sys,json; print(json.load(sys.stdin)["tag"])')
-  [[ "$(git rev-parse "refs/tags/$latest^{commit}")" == "$(git rev-parse origin/dev)" ]] || fail "dev differs from its validated tag"
+  fetch_history
+  git fetch -q origin '+refs/heads/dev:refs/remotes/origin/dev'
+  latest=$(build_field origin/mf-state tag)
+  dev_sha=$(git rev-parse origin/dev)
+  latest_sha=$(validated_sha "$latest")
+  [[ "$latest_sha" == "$dev_sha" ]] || fail "dev differs from its validated tag. Roll back with an explicit mf-* tag."
 }
 case ${1:-status} in
   status)
@@ -46,14 +64,15 @@ case ${1:-status} in
     ;;
   pause) pause ;;
   install)
-    fetch_channel
-    tag=${2:-$latest}
-    [[ "$tag" =~ ^mf-[0-9]{8}-[0-9a-f]{8}-[0-9]+-[0-9]+$ ]] || fail "Use a successful mf-* tag"
-    sha=$(git rev-parse --verify "refs/tags/$tag^{commit}")
-    record=$(git log -1 --format=%H --grep="^$tag$" origin/mf-state)
-    [[ -n "$record" ]] || fail "Tag absent from promotion history"
-    recorded=$(git show "$record:build.json" | python3 -c 'import sys,json; print(json.load(sys.stdin)["candidate"])')
-    [[ "$sha" == "$recorded" ]] || fail "Tag differs from the tested revision"
+    if [[ -n "${2:-}" ]]; then
+      fetch_history
+      tag=$2
+      sha=$(validated_sha "$tag")
+    else
+      fetch_channel
+      tag=$latest
+      sha=$latest_sha
+    fi
     if command -v brew >/dev/null; then
       casks=$(brew list --cask)
       if grep -Eq '^(anomaly-)?spaceman$' <<<"$casks"; then fail "Review and remove the managing cask first (see operations guide)"; fi
@@ -76,7 +95,7 @@ case ${1:-status} in
     echo "Private backup: $backup"
     if [[ -d "$app" ]]; then ditto "$app" "$backup/Spaceman.app"; fi
     if [[ -d "$support" ]]; then ditto "$support" "$backup/support"; fi
-    if [[ -f "$support/config.toml" ]]; then cp -L "$support/config.toml" "$backup/config.toml"; fi
+    if [[ -f "$config" ]]; then cp -L "$config" "$backup/config.toml"; fi
     if [[ -f "$stamp" ]]; then cp "$stamp" "$backup/installed-rev"; fi
     (cd "$manual" && scripts/dev --once)
     codesign --verify --deep --strict "$app"
@@ -84,6 +103,9 @@ case ${1:-status} in
       cmp "$manual/target/Spaceman.app/Contents/MacOS/$binary" "$app/Contents/MacOS/$binary"
     done
     echo "$sha" >"$stamp"
+    if [[ -f "$stamp.failed" && $(cat "$stamp.failed") == "$sha" ]]; then
+      rm "$stamp.failed"
+    fi
     echo "Installed $tag ($sha). Automatic updates remain paused."
     ;;
   follow)

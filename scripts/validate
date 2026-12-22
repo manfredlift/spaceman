@@ -1,14 +1,16 @@
 #!/bin/bash
 set -euo pipefail
-test "$(uname -m)" = arm64
+arch=${EXPECTED_ARCH:-arm64}
+test "$(uname -m)" = "$arch"
+if [[ -z "${DEVELOPER_DIR:-}" ]]; then unset DEVELOPER_DIR; fi
 git worktree add --detach ../candidate "$CANDIDATE"
 cd ../candidate
 test "$(git rev-parse HEAD)" = "$CANDIDATE"
 xcodebuild -version
 xcrun --sdk macosx --show-sdk-version
-rustup show active-toolchain
 rustc -V
-cargo install --locked cargo-audit
+rustup show active-toolchain
+cargo install --locked --no-default-features cargo-audit --version 0.23.0
 scripts/check --no-web
 unset SPACEMAN_RELEASE_CHANNEL SPACEMAN_RELEASE_VERSION SPACEMAN_RELEASE_BUILD
 SPACEMAN_RELEASE_UNSIGNED=1 scripts/build-app.sh
@@ -18,8 +20,8 @@ test -s "$app/Resources/Assets.car"
 test -s "$app/Resources/AppIcon.icns"
 for name in spaceman spaceman-agent; do
   test -x "$app/MacOS/$name"
-  lipo -verify_arch arm64 "$app/MacOS/$name"
+  lipo -verify_arch "$arch" "$app/MacOS/$name"
 done
 test "$(git rev-parse HEAD)" = "$CANDIDATE"
 git diff --exit-code HEAD
-echo "Passed scripts/check --no-web and unsigned macOS arm64 build at $CANDIDATE" >> "$GITHUB_STEP_SUMMARY"
+echo "Passed scripts/check --no-web and unsigned macOS $arch build at $CANDIDATE" >> "$GITHUB_STEP_SUMMARY"

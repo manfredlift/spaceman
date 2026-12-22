@@ -36,6 +36,11 @@ forced run can revalidate identical inputs. Validation uses the pinned Rust tool
 icons and plist. The installer tests use fixtures. No live window tests or installs run.
 Only standard hosted runners are used. The Git bundle expires after one day.
 
+If the macOS 15 Apple Silicon runner times out in the queue, a manual run can select
+`-f runner=macos-26` for another Apple Silicon image. To diagnose macOS compilation and
+tests while Apple Silicon runners are unavailable, select `-f runner=macos-26-intel`.
+Intel jobs are diagnostic only, even when `dry_run=false`. The scheduled runs use macOS 15.
+
 Promotion checks the artifact ID and digests, exact tested commit, upstream, pins, automation,
 previous dev and state, without checking out candidate files. It pushes all refs atomically
 with explicit leases. Old tags stay put. The state branch records previous and current
@@ -153,9 +158,10 @@ codesign -dr - /Applications/Spaceman.app
 "$HOME/.local/bin/spaceman" ctl status
 ```
 
-The helper checks dev against the recorded tag, pauses updates, takes a private backup,
-runs upstream `scripts/dev --once` in a detached worktree, verifies installed signatures
-and binary equality, then records the installed SHA. Manual installs leave updates disabled.
+The helper checks the latest dev against its recorded tag, pauses updates, takes a
+private backup of the bundle and config, runs upstream `scripts/dev --once` in a detached
+worktree, verifies installed signatures and binary equality, then records the installed SHA.
+Manual installs leave updates disabled.
 For the work Mac, select a specific tag and leave it pinned. To upgrade either Mac manually,
 run `scripts/mac install` again or pass the chosen tag.
 
@@ -198,7 +204,9 @@ scripts/mac install "$tag"
 scripts/mac status
 ```
 
-Use Bash for these commands. Before a downgrade, restore a compatible scalar config and
+An explicit tag uses its own promotion record, so recovery still works if dev drifts
+from the latest known-good revision. Use Bash for these commands. Before a downgrade,
+restore a compatible scalar config and
 workspace state from a private backup while the agent is stopped and windows are restored.
 Preserve symlink targets. Never delete `parked-windows.json` to fix recovery. After rollback,
 check Accessibility, workspace focus and window restoration. Keep the LaunchAgent paused

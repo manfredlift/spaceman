@@ -14,11 +14,19 @@ on:
         description: Recheck unchanged inputs
         type: boolean
         default: true
+      runner:
+        description: macOS runner (Intel is diagnostics only)
+        type: choice
+        default: macos-15
+        options:
+          - macos-15
+          - macos-26
+          - macos-26-intel
 
 permissions:
   contents: read
 concurrency:
-  group: spaceman-sync-${{ inputs.dry_run && 'diagnostic' || 'production' }}
+  group: spaceman-sync-${{ (inputs.dry_run || inputs.runner == 'macos-26-intel') && format('diagnostic-{0}', inputs.runner) || 'production' }}
   cancel-in-progress: false
 env:
   RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -54,7 +62,7 @@ jobs:
   validate:
     needs: assemble
     if: needs.assemble.outputs.changed == 'true'
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     timeout-minutes: 90
     env:
       RECORD: ${{ needs.assemble.outputs.record }}
@@ -71,11 +79,14 @@ jobs:
       - run: scripts/sync verify packet
       - run: scripts/validate
         env:
-          DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+          DEVELOPER_DIR: ${{ (!inputs.runner || inputs.runner == 'macos-15') && '/Applications/Xcode_26.3.app/Contents/Developer' || '' }}
+          EXPECTED_ARCH: ${{ inputs.runner == 'macos-26-intel' && 'x86_64' || 'arm64' }}
 
   promote:
     needs: [assemble, validate]
-    if: (vars.SPACEMAN_SYNC_ENABLED == '' || vars.SPACEMAN_SYNC_ENABLED == 'true') && !inputs.dry_run && github.ref == 'refs/heads/automation'
+    if: >-
+      (vars.SPACEMAN_SYNC_ENABLED == '' || vars.SPACEMAN_SYNC_ENABLED == 'true') &&
+      !inputs.dry_run && inputs.runner != 'macos-26-intel' && github.ref == 'refs/heads/automation'
     permissions:
       contents: write
     runs-on: ubuntu-24.04
