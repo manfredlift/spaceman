@@ -104,6 +104,8 @@ version = 1
 
 [[workspaces]]
 workspace = 2
+# Optional ordered preferences, using the first connected display:
+# monitor = ["Studio Display", "secondary", "main"]
 launch = "com.tinyspeck.slackmacgap"
 
 [[rules]]

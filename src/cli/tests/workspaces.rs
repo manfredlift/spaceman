@@ -337,3 +337,24 @@ fn workspaces_launch_supports_multi_app_arrays_and_keeps_single_string_toml_form
         ]
     );
 }
+
+#[test]
+fn ordered_monitors_survive_cli_edits() {
+    let temp = TempConfig::new("ordered");
+    temp.write("version = 1\n# shared\n[[workspaces]]\nworkspace = 2\nmonitor = ['away', 'main'] # desk\nlaunch = 'com.example.Test'\n");
+    assert_eq!(
+        temp.run(&["workspaces", "assign", "2", "desk-b"]).exit_code,
+        0
+    );
+    let listing: Value =
+        serde_json::from_str(&temp.run(&["workspaces", "list", "--json"]).stdout.unwrap()).unwrap();
+    let entry = &listing["workspaces"][1];
+    assert_eq!(
+        entry["monitor"],
+        serde_json::json!(["desk-b", "away", "main"])
+    );
+    assert_eq!(entry["launch"], "com.example.Test");
+    assert!(temp.read().contains("# shared") && temp.read().contains("# desk"));
+    assert_eq!(temp.run(&["workspaces", "clear", "2"]).exit_code, 0);
+    assert!(temp.read().contains("com.example.Test"));
+}

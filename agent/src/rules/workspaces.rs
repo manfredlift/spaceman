@@ -1,34 +1,34 @@
 //! `[[workspaces]]` (and inline `workspaces = [...]`) edits for Settings › Workspaces:
 //! display assignments (`monitor`) and switch-triggered app launches (`launch`).
 
-use spaceman::WorkspaceId;
+use spaceman::{WorkspaceId, config::WorkspaceMonitor};
 use toml_edit::{Array, ArrayOfTables, InlineTable, Item, Table, TableLike, Value, value};
 
-use super::{
-    Doc, Place, push_inline_table, set_table_item, string, table_workspace, workspace_value,
-};
+use super::{Doc, Place, push_inline_table, set_table_item, table_workspace, workspace_value};
 
 impl Doc {
     /// The display a workspace asks for in `[[workspaces]]` or `workspaces = [...]`, if it names one.
     pub fn monitor(&self, workspace: WorkspaceId) -> Option<String> {
-        self.workspace_field(workspace, "monitor")
+        self.monitor_spec(workspace)?.entries().first().cloned()
+    }
+
+    pub fn monitor_spec(&self, workspace: WorkspaceId) -> Option<WorkspaceMonitor> {
+        match self.workspace_field(workspace, "monitor")? {
+            Value::String(entry) => Some(WorkspaceMonitor::One(entry.value().clone())),
+            Value::Array(entries) => Some(WorkspaceMonitor::Ordered(
+                entries
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect(),
+            )),
+            _ => None,
+        }
     }
 
     /// Every bundle ID `workspace` launches on switch when closed (`launch = "..."` or `[...] `).
     pub fn launches(&self, workspace: WorkspaceId) -> Vec<String> {
-        let item = match self.doc.get("workspaces") {
-            Some(Item::ArrayOfTables(tables)) => tables
-                .iter()
-                .find(|table| table_workspace(*table) == Some(workspace))
-                .and_then(|table| table.get("launch")),
-            Some(Item::Value(Value::Array(entries))) => entries
-                .iter()
-                .filter_map(Value::as_inline_table)
-                .find(|table| table_workspace(*table) == Some(workspace))
-                .and_then(|table| TableLike::get(table, "launch")),
-            _ => None,
-        };
-        match item.and_then(Item::as_value) {
+        match self.workspace_field(workspace, "launch") {
             Some(Value::String(bundle_id)) => vec![bundle_id.value().clone()],
             Some(Value::Array(items)) => items
                 .iter()
@@ -44,17 +44,17 @@ impl Doc {
         self.launches(workspace).into_iter().next()
     }
 
-    fn workspace_field(&self, workspace: WorkspaceId, key: &str) -> Option<String> {
+    fn workspace_field(&self, workspace: WorkspaceId, key: &str) -> Option<&Value> {
         match self.doc.get("workspaces")? {
             Item::ArrayOfTables(tables) => tables
                 .iter()
                 .find(|table| table_workspace(*table) == Some(workspace))
-                .and_then(|table| string(table, key)),
+                .and_then(|table| table.get(key).and_then(Item::as_value)),
             Item::Value(Value::Array(entries)) => entries
                 .iter()
                 .filter_map(Value::as_inline_table)
                 .find(|table| table_workspace(*table) == Some(workspace))
-                .and_then(|table| string(table, key)),
+                .and_then(|table| table.get(key)),
             _ => None,
         }
     }
@@ -102,13 +102,20 @@ impl Doc {
     /// Sets the display a workspace asks for; `None` clears the override back to the default,
     /// retaining a solely declared named workspace on `"main"` so it stays enabled.
     pub fn set_monitor(&mut self, workspace: WorkspaceId, monitor: Option<&str>) {
+        self.set_monitor_spec(workspace, monitor.map(WorkspaceMonitor::from));
+    }
+
+    pub fn set_monitor_spec(&mut self, workspace: WorkspaceId, monitor: Option<WorkspaceMonitor>) {
         let has_launch = self.launch(workspace).is_some();
         let keep_named =
             workspace.letter().is_some() && !self.has_workspace_route(workspace) && !has_launch;
         self.edit_workspace_field(
             workspace,
             "monitor",
-            monitor.map(Value::from),
+            monitor.map(|spec| match spec {
+                WorkspaceMonitor::One(entry) => Value::from(entry),
+                WorkspaceMonitor::Ordered(entries) => Value::Array(entries.into_iter().collect()),
+            }),
             has_launch,
             keep_named,
         );

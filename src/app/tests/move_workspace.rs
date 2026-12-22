@@ -918,3 +918,33 @@ fn rollback_move_workspace_preserves_original_display_across_same_coords_replace
         main.frame
     );
 }
+
+#[test]
+fn explicit_move_updates_only_the_connected_desk() {
+    let config = Config::parse(
+        "version = 1\n[[workspaces]]\nworkspace = 2\nmonitor = ['offline','main-id','secondary']\n",
+    )
+    .unwrap();
+    let id = window(10);
+    let backend = FakeBackend {
+        focused: Some(id.clone()),
+        frames: [(id.clone(), frame(50))].into(),
+        ..FakeBackend::default()
+    };
+    let mut runtime = runtime_with_config(backend, config);
+    bind(&mut runtime, WorkspaceId::TWO, &id);
+    runtime.workspaces.show_on("main-id", WorkspaceId::TWO);
+    runtime
+        .move_workspace_to_display(DisplayTarget::Next, outputs(), &AtomicBool::new(false))
+        .unwrap();
+    let expected = DisplaySelector::Ordered(vec![
+        "secondary-id".into(),
+        "offline".into(),
+        "secondary".into(),
+    ]);
+    assert_eq!(runtime.workspaces.assignment(WorkspaceId::TWO), &expected);
+    assert_eq!(
+        runtime.backend.persisted_monitors,
+        vec![(WorkspaceId::TWO, expected)]
+    );
+}

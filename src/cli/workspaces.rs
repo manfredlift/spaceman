@@ -1,7 +1,10 @@
 use std::path::Path;
 
 use serde::Serialize;
-use spaceman::{WorkspaceId, config::WorkspaceLaunch};
+use spaceman::{
+    WorkspaceId,
+    config::{WorkspaceLaunch, WorkspaceMonitor},
+};
 
 use super::{
     Outcome,
@@ -12,7 +15,11 @@ use super::{
 #[derive(Serialize)]
 struct WorkspaceEntry {
     workspace: WorkspaceId,
-    monitor: String,
+    monitor: WorkspaceMonitor,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resolved: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    display_id: Option<String>,
     default_monitor: &'static str,
     configured: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -97,6 +104,35 @@ pub(super) fn split_json_flag<'a>(args: &[&'a str]) -> Result<(bool, Vec<&'a str
     Ok((json, positional))
 }
 
+#[derive(Default)]
+struct ConnectedDisplays {
+    #[cfg(target_os = "macos")]
+    outputs: Option<spaceman::macos::DisplayOutputs>,
+}
+
+fn connected_displays() -> ConnectedDisplays {
+    ConnectedDisplays {
+        #[cfg(target_os = "macos")]
+        outputs: spaceman::macos::outputs().ok(),
+    }
+}
+
+impl ConnectedDisplays {
+    fn id(&self, entry: &str) -> Option<&str> {
+        #[cfg(target_os = "macos")]
+        return self
+            .outputs
+            .as_ref()?
+            .resolve_entry(entry)
+            .map(|d| d.id.as_str());
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = entry;
+            None
+        }
+    }
+}
+
 fn run_list(args: &[&str], path_override: Option<&Path>) -> Result<String, String> {
     let (json, positional) = split_json_flag(args)?;
     if !positional.is_empty() {
@@ -105,6 +141,7 @@ fn run_list(args: &[&str], path_override: Option<&Path>) -> Result<String, Strin
     let path = resolve_config_path(path_override)?;
     let (doc, _) = ConfigDoc::load_or_default(&path)?;
 
+    let displays = connected_displays();
     let entries = doc
         .active_workspaces()
         .into_iter()
@@ -113,9 +150,19 @@ fn run_list(args: &[&str], path_override: Option<&Path>) -> Result<String, Strin
             let configured = doc.workspace_monitor(workspace);
             let launch = doc.workspace_launch_spec(workspace).cloned();
             let is_configured = configured.is_some() || launch.is_some();
+            let monitor = configured
+                .cloned()
+                .unwrap_or_else(|| default_monitor.into());
+            let resolved = monitor
+                .entries()
+                .iter()
+                .find(|key| displays.id(key).is_some());
+            let active = resolved.map_or("main", String::as_str);
             WorkspaceEntry {
                 workspace,
-                monitor: configured.unwrap_or(default_monitor).to_owned(),
+                display_id: displays.id(active).map(str::to_owned),
+                resolved: resolved.cloned(),
+                monitor,
                 default_monitor,
                 configured: is_configured,
                 launch,
@@ -139,16 +186,22 @@ fn run_list(args: &[&str], path_override: Option<&Path>) -> Result<String, Strin
             } else {
                 "(default)".into()
             };
+            let monitor = entry.monitor.entries().join(" → ");
+            let note = match (&entry.resolved, &entry.display_id) {
+                (Some(key), Some(id)) => format!("{note}  using {key} ({id})"),
+                (None, Some(id)) => format!("{note}  fallback main ({id})"),
+                _ => format!("{note}  display inventory unavailable"),
+            };
             match entry.launch.as_ref().map(WorkspaceLaunch::as_slice) {
                 Some([only]) => {
-                    format!("{workspace:<3} {:<12} {note}  launch={only}", entry.monitor)
+                    format!("{workspace:<3} {:<12} {note}  launch={only}", monitor)
                 }
                 Some(many) => format!(
                     "{workspace:<3} {:<12} {note}  launch=[{}]",
-                    entry.monitor,
+                    monitor,
                     many.join(", ")
                 ),
-                None => format!("{workspace:<3} {:<12} {note}", entry.monitor),
+                None => format!("{workspace:<3} {:<12} {note}", monitor),
             }
         })
         .collect::<Vec<_>>();
@@ -168,6 +221,7 @@ fn run_assign(args: &[&str], path_override: Option<&Path>) -> Result<String, Str
         return Err(format!("workspace {workspace} monitor cannot be empty"));
     }
     let monitor = (*raw_monitor).to_owned();
+    let displays = connected_displays();
 
     let path = resolve_config_path(path_override)?;
     ConfigDoc::edit_locked(&path, |doc| {
@@ -176,11 +230,14 @@ fn run_assign(args: &[&str], path_override: Option<&Path>) -> Result<String, Str
             .iter_mut()
             .find(|entry| entry.workspace == workspace)
         {
-            existing.monitor = Some(monitor.clone());
+            existing.monitor = Some(match &existing.monitor {
+                Some(current) => current.moved(&monitor, |entry| displays.id(entry)),
+                None => monitor.as_str().into(),
+            });
         } else {
             doc.workspaces.push(WorkspaceDoc {
                 workspace,
-                monitor: Some(monitor.clone()),
+                monitor: Some(monitor.as_str().into()),
                 launch: None,
             });
         }
@@ -335,10 +392,10 @@ fn run_clear(args: &[&str], path_override: Option<&Path>) -> Result<String, Stri
             }
             Some(index) => {
                 let existing = &mut doc.workspaces[index];
-                if existing.monitor.as_deref() == Some(default_monitor) {
+                if existing.monitor.as_ref() == Some(&WorkspaceMonitor::from(default_monitor)) {
                     false
                 } else {
-                    existing.monitor = Some(default_monitor.to_owned());
+                    existing.monitor = Some(default_monitor.into());
                     true
                 }
             }

@@ -308,7 +308,7 @@ pub(crate) struct RuleDoc {
 pub(crate) struct WorkspaceDoc {
     pub workspace: WorkspaceId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub monitor: Option<String>,
+    pub monitor: Option<spaceman::config::WorkspaceMonitor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launch: Option<WorkspaceLaunch>,
 }
@@ -560,11 +560,14 @@ impl ConfigDoc {
             .collect()
     }
 
-    pub(crate) fn workspace_monitor(&self, workspace: WorkspaceId) -> Option<&str> {
+    pub(crate) fn workspace_monitor(
+        &self,
+        workspace: WorkspaceId,
+    ) -> Option<&spaceman::config::WorkspaceMonitor> {
         self.workspaces
             .iter()
             .find(|entry| entry.workspace == workspace)
-            .and_then(|entry| entry.monitor.as_deref())
+            .and_then(|entry| entry.monitor.as_ref())
     }
 
     pub(crate) fn workspace_launch_spec(&self, workspace: WorkspaceId) -> Option<&WorkspaceLaunch> {
@@ -613,7 +616,7 @@ pub(crate) fn default_monitor_for(workspace: WorkspaceId) -> &'static str {
     match Workspaces::default_assignment(workspace) {
         DisplaySelector::Main => "main",
         DisplaySelector::Secondary => "secondary",
-        DisplaySelector::Preferred(_) => "main",
+        DisplaySelector::Preferred(_) | DisplaySelector::Ordered(_) => "main",
     }
 }
 

@@ -110,7 +110,16 @@ pub fn save_workspace_monitor_at(
         && (workspace.number().is_some()
             || routes_to(&doc, workspace)
             || has_launch(&doc, workspace));
-    set_workspace_monitor(&mut doc, workspace, (!clear).then(|| selector.as_str()));
+    set_workspace_monitor(
+        &mut doc,
+        workspace,
+        (!clear).then(|| match selector {
+            DisplaySelector::Ordered(entries) => {
+                Value::Array(entries.iter().map(String::as_str).collect())
+            }
+            _ => Value::from(selector.as_str()),
+        }),
+    );
     let rendered = doc.to_string();
     let parsed = Config::parse(&rendered)
         .map_err(|error| format!("refusing to write invalid config.toml: {error}"))?;
@@ -176,7 +185,7 @@ fn workspace_value(workspace: WorkspaceId) -> Value {
 
 /// Sets (`Some`) or removes (`None`) `workspace`'s entry in `workspaces`, in
 /// either `[[workspaces]]` or inline `workspaces = [...]` form.
-fn set_workspace_monitor(doc: &mut DocumentMut, workspace: WorkspaceId, monitor: Option<&str>) {
+fn set_workspace_monitor(doc: &mut DocumentMut, workspace: WorkspaceId, monitor: Option<Value>) {
     if let Some(Item::Value(Value::Array(entries))) = doc.get_mut("workspaces") {
         let found = entries.iter().position(|entry| {
             entry
@@ -223,7 +232,7 @@ fn set_workspace_monitor(doc: &mut DocumentMut, workspace: WorkspaceId, monitor:
             (None, Some(monitor)) => {
                 let mut table = InlineTable::new();
                 table.insert("workspace", workspace_value(workspace));
-                table.insert("monitor", Value::from(monitor));
+                table.insert("monitor", monitor);
                 table.fmt();
                 entries.push(table);
             }
@@ -337,8 +346,7 @@ fn remove_inline_workspaces(doc: &mut DocumentMut) {
 }
 
 /// Replaces `monitor`'s value, keeping the whitespace and trailing comment around it.
-fn set_value(table: &mut dyn toml_edit::TableLike, monitor: &str) {
-    let mut new = Value::from(monitor);
+fn set_value(table: &mut dyn toml_edit::TableLike, mut new: Value) {
     match table.get_mut("monitor") {
         Some(Item::Value(old)) => {
             *new.decor_mut() = old.decor().clone();
@@ -448,6 +456,27 @@ mod tests {
             .lines()
             .filter(|line| line.trim_start().starts_with('#') && !saved.contains(line.trim()))
             .collect()
+    }
+
+    #[test]
+    fn ordered_monitor_edits_preserve_other_fields_and_comments() {
+        for source in [
+            "version = 1\n# desk\n[[workspaces]]\nworkspace = 2\nmonitor = ['one','two'] # note\nlaunch = 'com.example.Test'\n",
+            "version = 1\n# desk\nworkspaces = [{workspace=2, monitor=['one','two'], launch='com.example.Test'}] # note\n",
+        ] {
+            let selector = DisplaySelector::Ordered(vec!["three".into(), "one".into()]);
+            let saved = save("list", source, &[(WorkspaceId::TWO, selector.clone())]);
+            assert!(saved[0].contains("# note") && saved[0].contains("# desk"));
+            let config = Config::parse(&saved[0]).unwrap();
+            assert_eq!(
+                config.workspace_monitor_or_default(WorkspaceId::TWO),
+                selector
+            );
+            assert_eq!(
+                config.workspace_launch(WorkspaceId::TWO),
+                Some("com.example.Test")
+            );
+        }
     }
 
     #[test]

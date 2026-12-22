@@ -6,6 +6,7 @@ mod choices;
 mod disposition;
 mod labs;
 mod launch;
+mod monitor;
 mod paths;
 pub mod toml_comments;
 mod write;
@@ -16,6 +17,7 @@ pub use disposition::{DispositionPatch, Management};
 use labs::RawLabs;
 pub use labs::{LabFeature, LabsConfig, LabsDoc};
 pub use launch::WorkspaceLaunch;
+pub use monitor::WorkspaceMonitor;
 use paths::parse_path;
 pub(crate) use paths::seed_first_run_config;
 #[cfg(test)]
@@ -285,7 +287,7 @@ struct RawWindowRule {
 #[serde(deny_unknown_fields)]
 struct RawWorkspace {
     workspace: WorkspaceId,
-    monitor: Option<String>,
+    monitor: Option<WorkspaceMonitor>,
     launch: Option<WorkspaceLaunch>,
 }
 
@@ -393,10 +395,15 @@ impl Config {
                 return Err(format!("workspace {id} must specify monitor or launch"));
             }
             if let Some(monitor) = workspace.monitor {
-                if monitor.trim().is_empty() {
+                if monitor.entries().is_empty()
+                    || monitor
+                        .entries()
+                        .iter()
+                        .any(|entry| entry.trim().is_empty())
+                {
                     return Err(format!("workspace {id} monitor cannot be empty"));
                 }
-                workspace_monitors.push((id, DisplaySelector::parse(&monitor)));
+                workspace_monitors.push((id, monitor.selector()));
             }
             if let Some(launch) = workspace.launch {
                 launch.validate(id)?;

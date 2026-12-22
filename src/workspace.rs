@@ -22,6 +22,8 @@ pub enum DisplaySelector {
     Main,
     Secondary,
     Preferred(String),
+    /// One stable lane across display changes. Resolve against live outputs.
+    Ordered(Vec<String>),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -88,6 +90,7 @@ impl DisplaySelector {
             Self::Main => "main",
             Self::Secondary => "secondary",
             Self::Preferred(value) => value.as_str(),
+            Self::Ordered(entries) => entries.first().map_or("main", String::as_str),
         }
     }
 }
