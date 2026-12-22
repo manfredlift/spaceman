@@ -1,1 +1,14 @@
-[]
+[
+  {
+    "name": "citrix-seamless",
+    "branch": "fix/citrix-seamless",
+    "commit": "762616a369aea5700e88eb4b05afd4df8caf2b04",
+    "issue": "https://github.com/anomalyco/spaceman/issues/1010"
+  },
+  {
+    "name": "monitor-list",
+    "branch": "feat/monitor-list",
+    "commit": "bf07c97fe9ad6f2f614d6e25ffa01ed7f61de99c",
+    "issue": "https://github.com/anomalyco/spaceman/issues/1009"
+  }
+]
