@@ -1,0 +1,25 @@
+#!/bin/bash
+set -euo pipefail
+test "$(uname -m)" = arm64
+git worktree add --detach ../candidate "$CANDIDATE"
+cd ../candidate
+test "$(git rev-parse HEAD)" = "$CANDIDATE"
+xcodebuild -version
+xcrun --sdk macosx --show-sdk-version
+rustup show active-toolchain
+rustc -V
+cargo install --locked cargo-audit
+scripts/check --no-web
+unset SPACEMAN_RELEASE_CHANNEL SPACEMAN_RELEASE_VERSION SPACEMAN_RELEASE_BUILD
+SPACEMAN_RELEASE_UNSIGNED=1 scripts/build-app.sh
+app=target/Spaceman.app/Contents
+plutil -lint "$app/Info.plist"
+test -s "$app/Resources/Assets.car"
+test -s "$app/Resources/AppIcon.icns"
+for name in spaceman spaceman-agent; do
+  test -x "$app/MacOS/$name"
+  lipo -verify_arch arm64 "$app/MacOS/$name"
+done
+test "$(git rev-parse HEAD)" = "$CANDIDATE"
+git diff --exit-code HEAD
+echo "Passed scripts/check --no-web and unsigned macOS arm64 build at $CANDIDATE" >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,95 @@
+name: Spaceman sync
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  push:
+    branches: [automation]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Test without promotion
+        type: boolean
+        default: true
+      force:
+        description: Recheck unchanged inputs
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+concurrency:
+  group: spaceman-upstream-sync
+  cancel-in-progress: false
+env:
+  RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+jobs:
+  assemble:
+    if: github.repository == 'manfredlift/spaceman' && github.ref == 'refs/heads/automation'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      changed: ${{ steps.build.outputs.changed }}
+      candidate: ${{ steps.build.outputs.candidate }}
+      record: ${{ steps.build.outputs.record }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: python3 scripts/test-sync
+      - id: build
+        run: scripts/sync assemble packet ${{ inputs.force && '--force' || '' }}
+      - id: upload
+        if: steps.build.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: candidate-${{ github.run_attempt }}
+          path: packet/
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+  validate:
+    needs: assemble
+    if: needs.assemble.outputs.changed == 'true'
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      RECORD: ${{ needs.assemble.outputs.record }}
+      CANDIDATE: ${{ needs.assemble.outputs.candidate }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.assemble.outputs.artifact }}
+          merge-multiple: true
+          path: packet
+      - run: scripts/sync verify packet
+      - run: scripts/validate
+
+  promote:
+    needs: [assemble, validate]
+    if: vars.SPACEMAN_SYNC_ENABLED == 'true' && !inputs.dry_run && github.ref == 'refs/heads/automation'
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      RECORD: ${{ needs.assemble.outputs.record }}
+      CANDIDATE: ${{ needs.assemble.outputs.candidate }}
+      GIT_AUTHOR_NAME: Spaceman Sync
+      GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.assemble.outputs.artifact }}
+          merge-multiple: true
+          path: packet
+      - run: scripts/sync promote packet
