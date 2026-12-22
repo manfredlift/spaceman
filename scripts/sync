@@ -57,6 +57,7 @@ def fetch(url, branch):
 
 def resolve():
     require(not git("status", "--porcelain", "--untracked-files=no"), "Dirty automation checkout")
+    require(git("rev-parse", "--is-shallow-repository") == "false", "Use a full clone for ancestry checks")
     automation = git("rev-parse", "HEAD")
     refs = {ref: sha for sha, ref in
             (line.split() for line in git("ls-remote", "--heads", "origin").splitlines())}
@@ -66,6 +67,8 @@ def resolve():
     upstream = fetch(UPSTREAM, "dev")
     report(f"Upstream `{upstream}` · previous dev `{dev}` · automation `{automation}`")
     previous = {}
+    if not state:
+        require(not git("ls-remote", "--tags", "origin", "refs/tags/mf-*"), "Missing state for existing releases")
     if state:
         require(fetch("origin", STATE) == state, "state moved")
         previous = json.loads(git("show", state + ":build.json"))
@@ -183,6 +186,8 @@ def promote(folder, record, candidate):
     tree = git("mktree", stdin=f"100644 blob {blob}\tbuild.json\n")
     new_state = git("commit-tree", tree, *(["-p", state] if state else []), "-m", tag)
     git("tag", "-a", tag, candidate, "-m", f"{info['run']}\nMetadata: {new_state}:build.json")
+    require(git("ls-remote", "origin", REF + "automation").split()[0] == inputs["automation"],
+            "automation changed before push")
     git("push", "--atomic", f"--force-with-lease={REF}dev:{dev}",
         f"--force-with-lease={REF}{STATE}:{state}", "origin", f"{candidate}:{REF}dev",
         f"{new_state}:{REF}{STATE}", f"refs/tags/{tag}")

@@ -1,0 +1,107 @@
+#!/bin/bash
+# Run from the automation checkout on the Mac that will use Spaceman.
+set -euo pipefail
+umask 077
+fail() { echo "$*" >&2; exit 1; }
+[[ $(uname -s) == Darwin && $(uname -m) == arm64 ]] || fail "Requires Apple Silicon macOS"
+cd "$(dirname "$0")/.."
+case "$(git remote get-url origin)" in
+  https://github.com/manfredlift/spaceman|https://github.com/manfredlift/spaceman.git|git@github.com:manfredlift/spaceman.git) ;;
+  *) fail "Unexpected origin" ;;
+esac
+state="$HOME/.local/share/spaceman"
+support="$HOME/Library/Application Support/Spaceman"
+app=/Applications/Spaceman.app
+label="gui/$(id -u)/anomaly.spaceman.updater"
+stamp="$state/installed-rev"
+manual="$state/manual"
+unset SPACEMAN_RELEASE_BUILD SPACEMAN_RELEASE_CHANNEL SPACEMAN_RELEASE_VERSION SPACEMAN_RELEASE_UNSIGNED
+unset SPACEMAN_UPDATER_WT
+pause() {
+  launchctl disable "$label"
+  if launchctl print "$label" >/dev/null 2>&1; then launchctl bootout "$label"; fi
+}
+same_clone() {
+  local path=$1
+  [[ ! -e "$path" ]] && return
+  [[ -f "$path/.git" ]] &&
+    [[ "$(git -C "$path" rev-parse --path-format=absolute --git-common-dir)" == "$(git rev-parse --path-format=absolute --git-common-dir)" ]] &&
+    [[ -z "$(git -C "$path" status --porcelain)" ]] || fail "Inspect existing worktree: $path"
+}
+fetch_channel() {
+  git fetch -q origin '+refs/heads/dev:refs/remotes/origin/dev' \
+      'refs/heads/mf-state:refs/remotes/origin/mf-state' 'refs/tags/mf-*:refs/tags/mf-*'
+  latest=$(git show origin/mf-state:build.json | python3 -c 'import sys,json; print(json.load(sys.stdin)["tag"])')
+  [[ "$(git rev-parse "refs/tags/$latest^{commit}")" == "$(git rev-parse origin/dev)" ]] || fail "dev differs from its validated tag"
+}
+case ${1:-status} in
+  status)
+    git remote -v
+    git ls-remote origin refs/heads/dev
+    for f in "$stamp" "$stamp.failed"; do if [[ -f $f ]]; then echo "$f: $(cat "$f")"; fi; done
+    launchctl print "$label" 2>/dev/null | head -12 || true
+    if command -v brew >/dev/null; then brew list --cask | grep -E '^(anomaly-)?spaceman$' || true; fi
+    ls -ld "$app" "$HOME/.local/bin/spaceman" /opt/homebrew/bin/spaceman /usr/local/bin/spaceman 2>/dev/null || true
+    security find-identity -v -p codesigning
+    ;;
+  pause) pause ;;
+  install)
+    fetch_channel
+    tag=${2:-$latest}
+    [[ "$tag" =~ ^mf-[0-9]{8}-[0-9a-f]{8}-[0-9]+-[0-9]+$ ]] || fail "Use a successful mf-* tag"
+    sha=$(git rev-parse --verify "refs/tags/$tag^{commit}")
+    record=$(git log -1 --format=%H --grep="^$tag$" origin/mf-state)
+    [[ -n "$record" ]] || fail "Tag absent from promotion history"
+    recorded=$(git show "$record:build.json" | python3 -c 'import sys,json; print(json.load(sys.stdin)["candidate"])')
+    [[ "$sha" == "$recorded" ]] || fail "Tag differs from the tested revision"
+    if command -v brew >/dev/null; then
+      casks=$(brew list --cask)
+      if grep -Eq '^(anomaly-)?spaceman$' <<<"$casks"; then fail "Review and remove the managing cask first (see operations guide)"; fi
+    fi
+    if pgrep -ix 'AeroSpace|yabai|Amethyst' >/dev/null; then fail "Quit other window managers first"; fi
+    [[ ! -e /Applications/Pane.app && ! -e "$HOME/.local/bin/pane" ]] || fail "Review legacy Pane files before using the upstream installer"
+    if [[ -e "$HOME/.local/bin/spaceman" || -L "$HOME/.local/bin/spaceman" ]]; then
+      [[ $(readlink "$HOME/.local/bin/spaceman") == "$app/Contents/MacOS/spaceman" ]] || fail "Review existing CLI path"
+    fi
+    security find-identity -v -p codesigning | grep 'Developer ID Application:' >/dev/null || fail "No Developer ID Application identity"
+    mkdir -p "$state"
+    pause
+    same_clone "$manual"
+    if [[ -d "$manual" ]]; then
+      git -C "$manual" switch --detach "$sha"
+    else
+      git worktree add --detach "$manual" "$sha"
+    fi
+    backup=$(mktemp -d "$state/before-install.XXXXXXXX")
+    echo "Private backup: $backup"
+    if [[ -d "$app" ]]; then ditto "$app" "$backup/Spaceman.app"; fi
+    if [[ -d "$support" ]]; then ditto "$support" "$backup/support"; fi
+    if [[ -f "$support/config.toml" ]]; then cp -L "$support/config.toml" "$backup/config.toml"; fi
+    if [[ -f "$stamp" ]]; then cp "$stamp" "$backup/installed-rev"; fi
+    (cd "$manual" && scripts/dev --once)
+    codesign --verify --deep --strict "$app"
+    for binary in spaceman spaceman-agent; do
+      cmp "$manual/target/Spaceman.app/Contents/MacOS/$binary" "$app/Contents/MacOS/$binary"
+    done
+    echo "$sha" >"$stamp"
+    echo "Installed $tag ($sha). Automatic updates remain paused."
+    ;;
+  follow)
+    fetch_channel
+    [[ -f "$stamp" && $(cat "$stamp") == "$(git rev-parse origin/dev)" ]] || fail "Install the latest validated tag first"
+    codesign --verify --deep --strict "$app"
+    pause
+    same_clone "$manual"
+    same_clone "$state/updater"
+    [[ "$(git -C "$manual" rev-parse HEAD)" == "$(cat "$stamp")" ]] || fail "Reinstall via scripts/mac install first"
+    mkdir -p "$HOME/Library/LaunchAgents"
+    launchctl enable "$label"
+    "$manual/scripts/install-updater"
+    ;;
+  retry)
+    fetch_channel
+    [[ -s "$stamp" && -f "$stamp.failed" && $(cat "$stamp.failed") == "$(git rev-parse origin/dev)" ]] || fail "No failure for current dev"
+    launchctl kickstart -k "$label"
+    ;;
+  *) fail "usage: scripts/mac status|pause|install [mf-tag]|follow|retry" ;;
+esac

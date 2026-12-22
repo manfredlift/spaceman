@@ -18,7 +18,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: spaceman-upstream-sync
+  group: spaceman-sync-${{ inputs.dry_run && 'diagnostic' || 'production' }}
   cancel-in-progress: false
 env:
   RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -54,7 +54,7 @@ jobs:
   validate:
     needs: assemble
     if: needs.assemble.outputs.changed == 'true'
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 90
     env:
       RECORD: ${{ needs.assemble.outputs.record }}
@@ -70,10 +70,12 @@ jobs:
           path: packet
       - run: scripts/sync verify packet
       - run: scripts/validate
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
 
   promote:
     needs: [assemble, validate]
-    if: vars.SPACEMAN_SYNC_ENABLED == 'true' && !inputs.dry_run && github.ref == 'refs/heads/automation'
+    if: (vars.SPACEMAN_SYNC_ENABLED == '' || vars.SPACEMAN_SYNC_ENABLED == 'true') && !inputs.dry_run && github.ref == 'refs/heads/automation'
     permissions:
       contents: write
     runs-on: ubuntu-24.04
